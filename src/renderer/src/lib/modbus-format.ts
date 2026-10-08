@@ -58,6 +58,15 @@ export const parseFC = (input: string): number => {
   return parseInt(s, 10)
 }
 
+const isPrintable = (b: number): boolean => b > 31 && b < 127
+
+/**
+ * Stand-in for a non-printable byte in ASCII cells. It must lie outside
+ * 0x00-0xFF so it can never collide with a real byte: the old '.' read back as
+ * 0x2E, which turned NUL padding into dots on write.
+ */
+const NON_PRINTABLE = '∙'
+
 export const formatValue = (
   value: number,
   nextValue: number | undefined,
@@ -85,8 +94,8 @@ export const formatValue = (
       const hi = (value >> 8) & 0xff
       const lo = value & 0xff
       return (
-        (hi > 31 && hi < 127 ? String.fromCharCode(hi) : '.') +
-        (lo > 31 && lo < 127 ? String.fromCharCode(lo) : '.')
+        (isPrintable(hi) ? String.fromCharCode(hi) : NON_PRINTABLE) +
+        (isPrintable(lo) ? String.fromCharCode(lo) : NON_PRINTABLE)
       )
     }
     case 'UINT16':
@@ -108,8 +117,12 @@ export const is32BitFormat = (f: DataFormat): boolean => f === 'UINT32' || f ===
  *
  * Every branch is deliberately paired with its `formatValue` case — if one
  * side gains a format the other has to, or a value will round-trip wrong.
+ *
+ * `prev` is the word being replaced. ASCII needs it because formatValue shows
+ * every non-printable byte as NON_PRINTABLE, so that marker left in place
+ * stands for the original byte (or NUL where the original was printable).
  */
-export const parseValue = (text: string, format: DataFormat): number[] | null => {
+export const parseValue = (text: string, format: DataFormat, prev = 0): number[] | null => {
   const s = text.trim()
   if (s === '') return null
 
@@ -140,11 +153,17 @@ export const parseValue = (text: string, format: DataFormat): number[] | null =>
       // One register is exactly two bytes. A shorter string pads with NUL so
       // clearing a cell is expressible; anything longer would silently lose
       // characters, so it is rejected instead.
-      const bytes = Array.from(s, (c) => c.charCodeAt(0))
-      if (bytes.length > 2 || bytes.some((b) => b > 0xff)) return null
-      const hi = bytes[0] ?? 0
-      const lo = bytes[1] ?? 0
-      return [((hi << 8) | lo) & 0xffff]
+      const chars = Array.from(s)
+      if (chars.length > 2) return null
+      const prevBytes = [(prev >> 8) & 0xff, prev & 0xff]
+      const [hi, lo] = prevBytes.map((p, i) => {
+        const c = chars[i]
+        if (c === undefined) return 0
+        if (c === NON_PRINTABLE) return isPrintable(p) ? 0 : p
+        return c.charCodeAt(0)
+      })
+      if (hi > 0xff || lo > 0xff) return null
+      return [(hi << 8) | lo]
     }
     case 'UINT32': {
       if (!/^\d+$/.test(s)) return null

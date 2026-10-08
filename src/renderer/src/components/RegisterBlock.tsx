@@ -1,4 +1,4 @@
-import React, { memo, useState } from 'react'
+import React, { memo, useRef, useState } from 'react'
 import type { AddressFormat, DataFormat } from '../lib/modbus-config'
 import { formatAddress, formatValue } from '../lib/modbus-format'
 import { cn } from '../lib/utils'
@@ -67,6 +67,11 @@ const RegisterBlock = memo<RegisterBlockProps>(
   }) => {
     const [editingVal, setEditingVal] = useState<string>('')
     const [isEditing, setIsEditing] = useState(false)
+    // The text the edit started from. Display is lossy for some formats (ASCII
+    // shows non-printables as '.', FLOAT rounds to 4 places), so re-parsing an
+    // untouched cell would corrupt it: merely clicking a NUL-filled ASCII cell
+    // used to turn 0x0000 into 0x2E2E. Unchanged text is never written back.
+    const seedRef = useRef('')
 
     // Every format round-trips now — parseValue is the exact inverse of
     // formatValue, including the two-register UINT32 and FLOAT — so no format
@@ -84,7 +89,8 @@ const RegisterBlock = memo<RegisterBlockProps>(
       // focusing a BIN or ASCII or FLOAT cell swapped the display for a decimal
       // number that parseValue would then refuse on blur. formatValue is the
       // exact inverse of parseValue, so what you see is always what you edit.
-      setEditingVal(formatValue(value, nextValue, format))
+      seedRef.current = formatValue(value, nextValue, format)
+      setEditingVal(seedRef.current)
     }
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -93,7 +99,7 @@ const RegisterBlock = memo<RegisterBlockProps>(
 
     const handleBlur = () => {
       if (isEditing) {
-        onEdit(address, editingVal)
+        if (editingVal !== seedRef.current) onEdit(address, editingVal)
         setIsEditing(false)
       }
     }

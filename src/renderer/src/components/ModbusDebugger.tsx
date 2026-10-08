@@ -223,10 +223,10 @@ const ModbusDebugger: React.FC = () => {
         // or null when the text cannot be represented. Rejecting is
         // deliberate — the previous branch fell through to parseInt(s, 10) and
         // would happily write a garbage register for, say, "1.5" under FLOAT.
-        const words = parseValue(newVal, dataFormat)
+        const index = addr - prevData.startAddr
+        const words = parseValue(newVal, dataFormat, prevData.values[index])
         if (!words) return prevData
 
-        const index = addr - prevData.startAddr
         if (index < 0 || index + words.length > prevData.values.length) return prevData
 
         const newValues = [...prevData.values]
