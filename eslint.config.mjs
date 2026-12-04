@@ -24,7 +24,10 @@ export default defineConfig(
       'react-refresh': eslintPluginReactRefresh
     },
     rules: {
-      ...eslintPluginReactHooks.configs.recommended.rules,
+      // Preserve the existing Hooks checks. React Compiler is not enabled here;
+      // its additional rules are included in the plugin's newer recommended set.
+      'react-hooks/rules-of-hooks': 'error',
+      'react-hooks/exhaustive-deps': 'warn',
       ...eslintPluginReactRefresh.configs.vite.rules,
       'prettier/prettier': ['error', { endOfLine: 'auto' }],
       '@typescript-eslint/explicit-function-return-type': 'off',

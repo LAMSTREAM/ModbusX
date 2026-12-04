@@ -271,8 +271,7 @@ export class ModbusClient {
   private setupTrafficMonitor(client: ModbusRTU): void {
     try {
       const stream = this.getStream(client) as
-        | (ByteStream & { write: (chunk: Buffer, ...args: unknown[]) => boolean })
-        | null
+        (ByteStream & { write: (chunk: Buffer, ...args: unknown[]) => boolean }) | null
 
       if (stream) {
         // RX

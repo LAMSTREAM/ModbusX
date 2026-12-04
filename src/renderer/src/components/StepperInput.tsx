@@ -4,8 +4,10 @@ import { CONTROL } from '../lib/ui-density'
 import { cn } from '../lib/utils'
 import { Input } from './ui/input'
 
-interface StepperInputProps
-  extends Omit<ComponentProps<typeof Input>, 'type' | 'value' | 'onChange' | 'min' | 'max'> {
+interface StepperInputProps extends Omit<
+  ComponentProps<typeof Input>,
+  'type' | 'value' | 'onChange' | 'min' | 'max'
+> {
   value: string | number
   onValueChange: (value: string) => void
   stepperLabel: string

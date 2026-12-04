@@ -1,19 +1,21 @@
 import { resolve } from 'path'
-import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
+import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
     build: {
-      rollupOptions: {
+      externalizeDeps: true,
+      rolldownOptions: {
         external: ['serialport']
       }
     }
   },
   preload: {
-    plugins: [externalizeDepsPlugin()]
+    build: {
+      externalizeDeps: true
+    }
   },
   renderer: {
     resolve: {
@@ -21,8 +23,7 @@ export default defineConfig({
         '@renderer': resolve('src/renderer/src')
       }
     },
-    // Renderer only. `main` and `preload` are Node targets built with
-    // externalizeDepsPlugin; Tailwind has no business in either.
+    // Renderer only. Main and preload externalize their Node dependencies.
     plugins: [react(), tailwindcss()]
   }
 })

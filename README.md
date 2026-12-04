@@ -22,8 +22,8 @@ Future extensions may include Modbus RTU/TCP functionality, data visualization m
 
 Requirements:
 
-- Node.js (recommended: latest LTS)
-- pnpm (recommended)
+- Node.js 26 LTS (the exact CI version is pinned in `.node-version`; minimum 22.13)
+- pnpm 10.34.9 (pinned in `package.json` via `packageManager`)
 
 Install dependencies:
 pnpm install
