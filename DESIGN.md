@@ -57,6 +57,7 @@
 - New/changed components: AppSettings; top-level composition; connection/request layout and reserved status strip.
 - Variants and states: RTU/TCP endpoint fields; standard/custom function; connected/disconnected/busy; valid/invalid; settings open/closed.
 - Entering Custom clears the function field and shows its placeholder without an error. Empty custom codes disable execution and pause auto-read; typed values receive normal validation.
+- Slave ID, timeout, address (HEX/DEC) and count share StepperInput with the same thin HEX-style chevrons, visible only on hover, and ArrowUp/ArrowDown support. The latest user-approved fallback uses these shared arrow controls for identical appearance and behavior; native number-input arrows are suppressed. Each click/key steps by one within the field's bounds: slave ID 0–255, timeout from 0, address within the base-adjusted 16-bit range, count from 1. Retain existing request validation, connected/busy disabling, input sizes and row alignment.
 - Token/component ownership: main.css owns palette; ui-density.ts owns control overrides; vendored ui primitives remain untouched.
 
 ## Accessibility

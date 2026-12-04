@@ -4,6 +4,7 @@ import { FUNCTION_CODES, type AddressFormat } from '../lib/modbus-config'
 import { getReadRangeError, getWriteRangeError, parseFC, toWireAddress } from '../lib/modbus-format'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
+import StepperInput from './StepperInput'
 import { Label } from './ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 import { cn } from '../lib/utils'
@@ -153,19 +154,22 @@ const CommandBar: React.FC<CommandBarProps> = ({
             Address ({addrFormat})
           </Label>
           <div className="flex">
-            <Input
+            <StepperInput
               id="request-address"
+              stepperLabel="address"
+              radix={addrFormat === 'HEX' ? 16 : 10}
+              containerClassName="flex-1"
+              min={addrBase}
+              max={addrBase + 0xffff}
               aria-invalid={Boolean(addrError)}
               aria-describedby={addrError ? 'request-status' : undefined}
               title={addrError ?? undefined}
               className={cn(
-                CONTROL,
-                'min-w-0 flex-1 font-mono',
                 JOIN_LEFT,
                 addrError && 'border-destructive focus-visible:border-destructive'
               )}
               value={address}
-              onChange={(e) => setAddress(e.target.value)}
+              onValueChange={setAddress}
               onKeyDown={submitOnEnter}
             />
             {/* Stays a Button, not a ToggleGroup: toggleAddrFormat converts the
@@ -189,18 +193,16 @@ const CommandBar: React.FC<CommandBarProps> = ({
           <Label htmlFor="request-count" className={LABEL}>
             Count
           </Label>
-          <Input
+          <StepperInput
             id="request-count"
+            stepperLabel="count"
+            min={1}
             aria-invalid={Boolean(countError)}
             aria-describedby={countError ? 'request-status' : undefined}
             title={countError ?? undefined}
-            className={cn(
-              CONTROL,
-              'w-full font-mono',
-              countError && 'border-destructive focus-visible:border-destructive'
-            )}
+            className={cn(countError && 'border-destructive focus-visible:border-destructive')}
             value={countParam}
-            onChange={(e) => setCountParam(e.target.value)}
+            onValueChange={setCountParam}
             onKeyDown={submitOnEnter}
           />
         </div>

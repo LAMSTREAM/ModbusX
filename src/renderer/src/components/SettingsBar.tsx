@@ -3,6 +3,7 @@ import { Cable, LoaderCircle, RefreshCw } from 'lucide-react'
 import { ConnectionSettings, ModbusMode } from '../../../modbus/modbus'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
+import StepperInput from './StepperInput'
 import { Label } from './ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 import SerialFraming from './SerialFraming'
@@ -79,15 +80,14 @@ const SettingsBar: React.FC<SettingsBarProps> = ({
           <Label htmlFor="connection-slave" className={LABEL}>
             Slave ID
           </Label>
-          <Input
+          <StepperInput
             id="connection-slave"
-            className={cn(CONTROL, 'w-full font-mono')}
+            stepperLabel="slave ID"
             disabled={locked}
-            type="number"
             min={0}
             max={255}
             value={settings.slaveId}
-            onChange={(e) => updateInfo('slaveId', parseInt(e.target.value))}
+            onValueChange={(value) => updateInfo('slaveId', parseInt(value, 10))}
             onKeyDown={preventEnter}
           />
         </div>
@@ -95,15 +95,14 @@ const SettingsBar: React.FC<SettingsBarProps> = ({
           <Label htmlFor="connection-timeout" className={LABEL}>
             Timeout (ms)
           </Label>
-          <Input
+          <StepperInput
             id="connection-timeout"
-            type="number"
+            stepperLabel="timeout"
             min={0}
             step={1}
             disabled={locked}
-            className={cn(CONTROL, 'w-full font-mono')}
-            value={settings.timeout}
-            onChange={(e) => updateInfo('timeout', parseInt(e.target.value, 10) || 0)}
+            value={settings.timeout ?? 1000}
+            onValueChange={(value) => updateInfo('timeout', parseInt(value, 10) || 0)}
             onKeyDown={preventEnter}
           />
         </div>
