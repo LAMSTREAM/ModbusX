@@ -1,12 +1,12 @@
 import React from 'react'
 import { Cable, LoaderCircle, RefreshCw } from 'lucide-react'
 import { ConnectionSettings, ModbusMode } from '../../../modbus/modbus'
-import { BAUD_RATES } from '../lib/modbus-config'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Label } from './ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 import SerialFraming from './SerialFraming'
+import BaudRateSelect from './BaudRateSelect'
 import { cn } from '../lib/utils'
 import { CONTROL, CONTROL_QUIET, LABEL } from '../lib/ui-density'
 
@@ -152,22 +152,12 @@ const SettingsBar: React.FC<SettingsBarProps> = ({
               >
                 <RefreshCw size={14} />
               </Button>
-              <Select
-                value={String(settings.baudRate)}
-                onValueChange={(v) => updateInfo('baudRate', parseInt(v))}
+              <BaudRateSelect
+                id="connection-baud"
+                value={settings.baudRate ?? 115200}
+                onChange={(value) => updateInfo('baudRate', value)}
                 disabled={locked}
-              >
-                <SelectTrigger id="connection-baud" className={cn(CONTROL, 'w-24 shrink-0')}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {BAUD_RATES.map((b) => (
-                    <SelectItem key={b} value={String(b)}>
-                      {b}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              />
               <SerialFraming
                 id="connection-framing"
                 dataBits={settings.dataBits ?? 8}

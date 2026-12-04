@@ -33,6 +33,7 @@
 - Content hierarchy: connection endpoint and status first, request parameters/actions second, data monitor as the main workspace.
 - Connection parameters stay on the main screen in one compact row: mode, slave ID, timeout, the selected transport's fields, and Connect. RTU shows serial port, baud and the existing framing summary/popover; TCP shows host/IP and port. The latest user direction supersedes showing both transports simultaneously. Switching modes preserves each transport's stored values. Serial enumeration runs when RTU is selected.
 - Settings: icon-only trigger; Light/Dark/System theme dropdown, auto-read interval (default 1000 ms), and address base. Connection timeout defaults to 1000 ms on the main screen. Changes persist automatically; missing/invalid saved polling intervals fall back to 1000 ms.
+- Baud rate: retain the original scrollable single-column Select with common presets (1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200). Show a custom positive-integer input directly below the options; Enter applies it, without a Custom button or a second popup. Tab from an option focuses the input. Retain the 96px control width and all saved non-preset rates. Dismissing without applying preserves the previous value; invalid drafts never reach connection settings.
 
 ## Design principles
 
