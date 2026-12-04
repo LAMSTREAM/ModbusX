@@ -1,6 +1,6 @@
 import React from 'react'
 import { FUNCTION_CODES, type AddressFormat } from '../lib/modbus-config'
-import { parseFC, toWireAddress } from '../lib/modbus-format'
+import { getReadRangeError, getWriteRangeError, parseFC, toWireAddress } from '../lib/modbus-format'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Label } from './ui/label'
@@ -27,9 +27,9 @@ export interface CommandBarProps {
   addrBase: number
   setAddrBase: (v: number) => void
   effectiveFc: string
+  writeMode: boolean
   connected: boolean
   sending: boolean
-  onCommand: () => void
   onMainAction: () => void
 }
 
@@ -57,16 +57,16 @@ const CommandBar: React.FC<CommandBarProps> = ({
   addrBase,
   setAddrBase,
   effectiveFc,
+  writeMode,
   connected,
   sending,
-  onCommand,
   onMainAction
 }) => {
   // Inline validation. Previously an unparseable address or an over-length
   // count only surfaced as "Read Error" in the log after a round trip.
   const wireAddr = toWireAddress(address, addrFormat, addrBase)
-  const count = parseInt(countParam, 10)
-  const isRead = [1, 2, 3, 4].includes(parseFC(effectiveFc))
+  const count = Number(countParam)
+  const isRead = !writeMode
 
   const addrError = Number.isNaN(wireAddr)
     ? `Not a valid ${addrFormat} number`
@@ -76,18 +76,12 @@ const CommandBar: React.FC<CommandBarProps> = ({
         ? 'Above 0xFFFF'
         : null
 
-  // 125 is the protocol ceiling for FC 3/4, not a UI choice: the response's
-  // byte-count field is one byte, and this app sends each read as a single
-  // transaction with no chunking.
-  const countError = Number.isNaN(count)
-    ? 'Not a number'
-    : count < 1
-      ? 'Must be at least 1'
-      : isRead && count > 125
-        ? 'Max 125 per read (protocol limit)'
-        : null
-
-  const invalid = Boolean(addrError) || Boolean(countError)
+  const countError = (isRead ? getReadRangeError : getWriteRangeError)(
+    parseFC(effectiveFc),
+    wireAddr,
+    count
+  )
+  const invalid = Boolean(addrError || countError)
 
   return (
     <div className={ROW}>
@@ -99,7 +93,7 @@ const CommandBar: React.FC<CommandBarProps> = ({
               className={cn(CONTROL, 'w-[230px]', JOIN_LEFT)}
               value={customFcValue}
               onChange={(e) => setCustomFcValue(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && onCommand()}
+              onKeyDown={(e) => e.key === 'Enter' && onMainAction()}
               placeholder="FC (e.g. 0x06)"
             />
           ) : (
@@ -197,10 +191,11 @@ const CommandBar: React.FC<CommandBarProps> = ({
         {countError && <p className="mt-1 text-[11px] text-destructive">{countError}</p>}
       </div>
       <div className="flex items-end gap-2">
-        {!(!customFcMode && [6, 16].includes(parseFC(effectiveFc))) && (
+        {(isRead || customFcMode) && (
           <Button
             onClick={() => setAutoRead(!autoRead)}
-            disabled={!connected}
+            disabled={!connected || (writeMode && !autoRead)}
+            title={writeMode ? 'Auto-read pauses while edits are pending' : undefined}
             className={cn(
               'w-20 border-0 font-semibold',
               autoRead ? 'bg-success text-success-foreground hover:bg-success/90' : CONTROL_QUIET

@@ -58,6 +58,32 @@ export const parseFC = (input: string): number => {
   return parseInt(s, 10)
 }
 
+/** Validate a single read, including custom register responses. */
+export const getReadRangeError = (fc: number, address: number, count: number): string | null => {
+  if (!Number.isInteger(fc) || fc < 1 || fc > 0x7f) return 'Invalid function code (1–127)'
+  if (!Number.isInteger(address) || address < 0 || address > 0xffff)
+    return 'Read address must be between 0 and 0xFFFF'
+  if (!Number.isInteger(count) || count < 1) return 'Count must be a positive integer'
+  const maxCount = fc === 5 || fc === 6 ? 1 : fc <= 2 ? 2000 : fc <= 4 ? 125 : 127
+  if (count > maxCount) return `Max ${maxCount} per read`
+  if (address + count > 0x10000) return 'Read range extends beyond 0xFFFF'
+  return null
+}
+
+/** Validate before sending a write. */
+export const getWriteRangeError = (fc: number, address: number, count: number): string | null => {
+  if (!Number.isInteger(fc) || fc < 1 || fc > 0x7f) return 'Invalid function code (1–127)'
+  if (!Number.isInteger(address) || address < 0 || address > 0xffff)
+    return 'Write address must be between 0 and 0xFFFF'
+  if (!Number.isInteger(count) || count < 1) return 'Count must be a positive integer'
+
+  // Custom writes use the existing single-byte byte-count payload (two bytes per word).
+  const maxCount = fc === 5 || fc === 6 ? 1 : fc === 15 ? 1968 : fc === 16 ? 123 : 127
+  if (count > maxCount) return `Max ${maxCount} per write`
+  if (address + count > 0x10000) return 'Write range extends beyond 0xFFFF'
+  return null
+}
+
 const isPrintable = (b: number): boolean => b > 31 && b < 127
 
 /**

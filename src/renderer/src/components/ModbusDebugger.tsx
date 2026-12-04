@@ -23,6 +23,8 @@ import {
   errMsg,
   formatAddress,
   formatValue,
+  getReadRangeError,
+  getWriteRangeError,
   minDelay,
   parseFC,
   parseValue,
@@ -43,6 +45,12 @@ const GRID_WIDE = 'grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(140
 /** Formats that need the wide track, and those that pair two registers. */
 const WIDE_FORMATS: DataFormat[] = ['BIN', 'UINT32', 'FLOAT']
 const PAIRED_FORMATS: DataFormat[] = ['UINT32', 'FLOAT']
+
+interface MonitorData {
+  startAddr: number
+  values: number[]
+  editedAddresses: number[]
+}
 
 // `window.modbusAPI` is declared once, globally, in modbus.d.ts as `IModbusAPI`.
 // Re-declaring a structurally different shape here made the two augmentations
@@ -72,9 +80,7 @@ const ModbusDebugger: React.FC = () => {
   const [addrBase, setAddrBase] = useState<number>(initialConfig.addrBase ?? 0)
   const [countParam, setCountParam] = useState<string>(initialConfig.countParam)
   const [autoRead, setAutoRead] = useState(false)
-  const [monitorData, setMonitorData] = useState<{ startAddr: number; values: number[] } | null>(
-    null
-  )
+  const [monitorData, setMonitorData] = useState<MonitorData | null>(null)
   const [dataFormat, setDataFormat] = useState<DataFormat>(initialConfig.dataFormat)
 
   // Selection State
@@ -93,6 +99,44 @@ const ModbusDebugger: React.FC = () => {
   const busyRef = useRef(false)
 
   const effectiveFc = customFcMode ? customFcValue : standardFc
+  const fcNum = parseFC(effectiveFc)
+  const isWrite = customFcMode
+    ? Boolean(monitorData?.editedAddresses.length)
+    : WRITE_CODES.includes(fcNum)
+  const writeAddress = toWireAddress(address, addrFormat, addrBase)
+  const writeCount = Number(countParam)
+  const writeRangeError = getWriteRangeError(fcNum, writeAddress, writeCount)
+
+  // Both reads and writes start with local blocks, without a device request.
+  // Keep values already in the overlapping address range; new cells start at zero.
+  useEffect(() => {
+    // 2000 is the largest supported request (a coil read). Bound allocation
+    // independently of the selected FC, even while an invalid count is typed.
+    if (
+      !Number.isInteger(writeAddress) ||
+      writeAddress < 0 ||
+      !Number.isInteger(writeCount) ||
+      writeCount < 1 ||
+      writeCount > 2000 ||
+      writeAddress + writeCount > 0x10000
+    )
+      return
+    setMonitorData((prev) => {
+      if (prev?.startAddr === writeAddress && prev.values.length === writeCount) return prev
+      return {
+        startAddr: writeAddress,
+        values: Array.from({ length: writeCount }, (_, i) => {
+          const index = writeAddress + i - (prev?.startAddr ?? 0)
+          return prev?.values[index] ?? 0
+        }),
+        editedAddresses:
+          prev?.editedAddresses.filter(
+            (addr) => addr >= writeAddress && addr < writeAddress + writeCount
+          ) ?? []
+      }
+    })
+    setSelection(null)
+  }, [writeAddress, writeCount])
 
   useEffect(() => {
     isSelectingRef.current = isSelecting
@@ -174,12 +218,6 @@ const ModbusDebugger: React.FC = () => {
     }
   }, [logs, showLogs])
 
-  const handleCommand = (silent = false) => {
-    const fcNum = parseFC(effectiveFc)
-    if ([1, 2, 3, 4].includes(fcNum)) handleRead(silent)
-    else if (!silent) addLog('SYS', `Command FC:${fcNum} (Auto-read skip)`, undefined)
-  }
-
   // What one auto-read tick does. Kept in a ref and refreshed every render so
   // the interval always runs current logic without listing every field it
   // touches as a dependency — listing them tore the interval down and restarted
@@ -189,9 +227,8 @@ const ModbusDebugger: React.FC = () => {
     autoReadTickRef.current = () => {
       // Skip this tick rather than stacking a request on top of an in-flight
       // one — overlapping requests on one client time each other out.
-      if (busyRef.current) return
-      const fcNum = parseFC(effectiveFc)
-      if (fcNum >= 1 && fcNum <= 4) handleCommand(false)
+      if (busyRef.current || isWrite) return
+      handleRead(true)
     }
   })
 
@@ -233,7 +270,13 @@ const ModbusDebugger: React.FC = () => {
         words.forEach((w, i) => {
           newValues[index + i] = w
         })
-        return { ...prevData, values: newValues }
+        return {
+          ...prevData,
+          values: newValues,
+          editedAddresses: Array.from(
+            new Set([...prevData.editedAddresses, ...words.map((_, i) => addr + i)])
+          )
+        }
       })
     },
     [dataFormat]
@@ -340,10 +383,9 @@ const ModbusDebugger: React.FC = () => {
       const addrNum = toWireAddress(address, addrFormat, addrBase)
       let fcNum = parseFC(effectiveFc)
       if (!customFcMode && ![1, 2, 3, 4].includes(fcNum)) fcNum = 3
-      const count = parseInt(countParam, 10) || 10
-      if (isNaN(addrNum)) throw new Error('Invalid Address')
-      if (addrNum < 0)
-        throw new Error(`Address is below the base offset (${addrBase}) — nothing to read`)
+      const count = Number(countParam)
+      const rangeError = getReadRangeError(fcNum, addrNum, count)
+      if (rangeError) throw new Error(rangeError)
 
       if (!silent) setSending(true)
       const execute = async () => {
@@ -354,7 +396,12 @@ const ModbusDebugger: React.FC = () => {
         })
         const numValues = res.map((v) => (typeof v === 'boolean' ? (v ? 1 : 0) : v))
         setSelection(null)
-        setMonitorData({ startAddr: addrNum, values: numValues })
+        // Don't replace newer local edits or a newly selected range with a late response.
+        setMonitorData((prev) =>
+          prev === monitorData
+            ? { startAddr: addrNum, values: numValues, editedAddresses: [] }
+            : prev
+        )
         if (!silent)
           addLog(
             'SYS',
@@ -375,11 +422,10 @@ const ModbusDebugger: React.FC = () => {
     busyRef.current = true
     try {
       const startAddr = toWireAddress(address, addrFormat, addrBase)
-      const count = parseInt(countParam, 10) || 1
-      if (isNaN(startAddr)) throw new Error('Invalid Address')
-      if (startAddr < 0)
-        throw new Error(`Address is below the base offset (${addrBase}) — nothing to write`)
+      const count = Number(countParam)
       const fcNum = parseFC(effectiveFc)
+      const rangeError = getWriteRangeError(fcNum, startAddr, count)
+      if (rangeError) throw new Error(rangeError)
 
       const valuesToWrite: number[] = []
       for (let i = 0; i < count; i++) {
@@ -412,28 +458,40 @@ const ModbusDebugger: React.FC = () => {
           address: startAddr,
           values: single ? payload[0] : payload
         })
+        // A successful custom write consumes the pending edits, so the next
+        // Exec can read again. Preserve edits made while the request was in flight.
+        setMonitorData((prev) => (prev === monitorData ? { ...prev, editedAddresses: [] } : prev))
         addLog('SYS', `Write OK to ${formatAddress(startAddr, addrFormat, addrBase)}`)
 
         // Auto Refresh
-        if (connected) {
+        if (connected && WRITE_CODES.includes(writeFC)) {
           // Read back with the matching read code so the refresh looks at the
           // same address space that was just written.
           const readFc = COIL_CODES.includes(writeFC) ? 1 : 3
-          const refreshRes = await window.modbusAPI.read({
-            functionCode: readFc,
-            address: startAddr,
-            count
-          })
-          const refreshValues = refreshRes.map((v) => (typeof v === 'boolean' ? (v ? 1 : 0) : v))
-          setMonitorData((prev) => {
-            if (!prev) return null
-            const nextVals = [...prev.values]
-            refreshValues.forEach((val, i) => {
-              const idx = startAddr - prev.startAddr + i
-              if (idx >= 0 && idx < nextVals.length) nextVals[idx] = val
+          try {
+            const refreshRes = await window.modbusAPI.read({
+              functionCode: readFc,
+              address: startAddr,
+              count
             })
-            return { ...prev, values: nextVals }
-          })
+            const refreshValues = refreshRes.map((v) => (typeof v === 'boolean' ? (v ? 1 : 0) : v))
+            setMonitorData((prev) => {
+              if (!prev) return null
+              const nextVals = [...prev.values]
+              refreshValues.forEach((val, i) => {
+                const idx = startAddr - prev.startAddr + i
+                if (
+                  idx >= 0 &&
+                  idx < nextVals.length &&
+                  !prev.editedAddresses.includes(startAddr + i)
+                )
+                  nextVals[idx] = val
+              })
+              return { ...prev, values: nextVals }
+            })
+          } catch (e: unknown) {
+            addLog('SYS', 'Write succeeded; read-back failed', errMsg(e))
+          }
         }
       }
       await minDelay(execute())
@@ -446,8 +504,11 @@ const ModbusDebugger: React.FC = () => {
   }
 
   const handleMainAction = () => {
-    const fcNum = parseFC(effectiveFc)
-    const isWrite = !customFcMode ? WRITE_CODES.includes(fcNum) : ![1, 2, 3, 4].includes(fcNum)
+    if (!connected || busyRef.current) return
+    if (isWrite && writeRangeError) {
+      addLog('SYS', 'Write Error', writeRangeError)
+      return
+    }
     if (isWrite) handleWrite()
     else handleRead(false)
   }
@@ -564,9 +625,9 @@ const ModbusDebugger: React.FC = () => {
           addrBase={addrBase}
           setAddrBase={setAddrBase}
           effectiveFc={effectiveFc}
+          writeMode={isWrite}
           connected={connected}
           sending={sending}
-          onCommand={handleCommand}
           onMainAction={handleMainAction}
         />
 
@@ -576,7 +637,12 @@ const ModbusDebugger: React.FC = () => {
             memoized ELEMENT passed as a child keeps its referential identity, so
             React bails out of reconciling the entire grid subtree when this
             parent re-renders for an unrelated reason. Do not "tidy" this inward. */}
-        <DataMonitor dataFormat={dataFormat} setDataFormat={setDataFormat} expanded={showLogs}>
+        <DataMonitor
+          dataFormat={dataFormat}
+          setDataFormat={setDataFormat}
+          expanded={showLogs}
+          writeMode={isWrite}
+        >
           {gridContent}
         </DataMonitor>
 

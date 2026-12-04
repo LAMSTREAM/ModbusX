@@ -67,11 +67,11 @@ const RegisterBlock = memo<RegisterBlockProps>(
   }) => {
     const [editingVal, setEditingVal] = useState<string>('')
     const [isEditing, setIsEditing] = useState(false)
-    // The text the edit started from. Display is lossy for some formats (ASCII
-    // shows non-printables as '.', FLOAT rounds to 4 places), so re-parsing an
-    // untouched cell would corrupt it: merely clicking a NUL-filled ASCII cell
-    // used to turn 0x0000 into 0x2E2E. Unchanged text is never written back.
-    const seedRef = useRef('')
+    // Display is lossy for some formats (ASCII shows non-printables as '∙',
+    // FLOAT rounds to 4 places), so re-parsing an
+    // untouched cell would corrupt it. Track actual input so deliberately
+    // re-entering the same value (including zero) still marks a custom write.
+    const changedRef = useRef(false)
 
     // Every format round-trips now — parseValue is the exact inverse of
     // formatValue, including the two-register UINT32 and FLOAT — so no format
@@ -89,17 +89,19 @@ const RegisterBlock = memo<RegisterBlockProps>(
       // focusing a BIN or ASCII or FLOAT cell swapped the display for a decimal
       // number that parseValue would then refuse on blur. formatValue is the
       // exact inverse of parseValue, so what you see is always what you edit.
-      seedRef.current = formatValue(value, nextValue, format)
-      setEditingVal(seedRef.current)
+      changedRef.current = false
+      setEditingVal(formatValue(value, nextValue, format))
     }
 
-    const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-      setEditingVal(e.target.value)
+    const handleChange = (e: React.FormEvent<HTMLInputElement>) => {
+      changedRef.current = true
+      setEditingVal(e.currentTarget.value)
     }
 
     const handleBlur = () => {
       if (isEditing) {
-        if (editingVal !== seedRef.current) onEdit(address, editingVal)
+        if (changedRef.current) onEdit(address, editingVal)
+        changedRef.current = false
         setIsEditing(false)
       }
     }
@@ -107,7 +109,10 @@ const RegisterBlock = memo<RegisterBlockProps>(
     const handleKeyDown = (e: React.KeyboardEvent) => {
       e.stopPropagation()
       if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
-      if (e.key === 'Escape') setIsEditing(false)
+      if (e.key === 'Escape') {
+        changedRef.current = false
+        setIsEditing(false)
+      }
     }
 
     const handleMouseDown = () => onSelectionStart(index)
@@ -133,6 +138,9 @@ const RegisterBlock = memo<RegisterBlockProps>(
         </div>
         <input
           value={displayVal}
+          // Input also fires when the user replaces a selected zero with zero;
+          // React's change event skips equal values, but this is still write intent.
+          onInput={handleChange}
           onChange={handleChange}
           onFocus={handleFocus}
           onBlur={handleBlur}
@@ -149,6 +157,7 @@ const RegisterBlock = memo<RegisterBlockProps>(
       prev.isSelected === next.isSelected &&
       prev.format === next.format &&
       prev.address === next.address &&
+      prev.index === next.index &&
       prev.addrFormat === next.addrFormat &&
       prev.addrBase === next.addrBase
     )
@@ -171,9 +180,9 @@ RegisterBlock.displayName = 'RegisterBlock'
 // sides stops distribution over a union, so two props added at once also fail.
 type Compared = Pick<
   RegisterBlockProps,
-  'value' | 'nextValue' | 'isSelected' | 'format' | 'address' | 'addrFormat' | 'addrBase'
+  'value' | 'nextValue' | 'isSelected' | 'format' | 'address' | 'index' | 'addrFormat' | 'addrBase'
 >
-type Stable = Pick<RegisterBlockProps, 'index' | 'onSelectionStart' | 'onSelectionEnter' | 'onEdit'>
+type Stable = Pick<RegisterBlockProps, 'onSelectionStart' | 'onSelectionEnter' | 'onEdit'>
 type Unaccounted = Exclude<keyof RegisterBlockProps, keyof Compared | keyof Stable>
 const cellPropsAccountedFor: [Unaccounted] extends [never]
   ? true

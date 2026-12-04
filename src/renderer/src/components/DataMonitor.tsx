@@ -9,6 +9,7 @@ export interface DataMonitorProps {
   setDataFormat: (f: DataFormat) => void
   /** `showLogs` — drives the flex 2 vs 1 split against the log pane. */
   expanded: boolean
+  writeMode: boolean
   /** The memoized grid element, built in ModbusDebugger. */
   children: React.ReactNode
 }
@@ -35,6 +36,7 @@ const DataMonitor: React.FC<DataMonitorProps> = ({
   dataFormat,
   setDataFormat,
   expanded,
+  writeMode,
   children
 }) => {
   return (
@@ -45,7 +47,16 @@ const DataMonitor: React.FC<DataMonitorProps> = ({
       )}
     >
       <div className="flex items-center justify-between border-b bg-background px-4 py-2">
-        <span className="text-[13px] font-semibold text-foreground">Data Monitor</span>
+        <div>
+          <span className="text-[13px] font-semibold text-foreground">
+            {writeMode ? 'Write Buffer' : 'Data Monitor'}
+          </span>
+          {writeMode && (
+            <p className="text-[11px] text-muted-foreground">
+              Edit values, then Exec to write. New addresses start at 0.
+            </p>
+          )}
+        </div>
         <ToggleGroup
           type="single"
           value={dataFormat}
