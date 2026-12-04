@@ -1,28 +1,28 @@
 import { useCallback, useEffect, useState } from 'react'
 
 export type Theme = 'light' | 'dark'
+export type ThemePreference = Theme | 'system'
 
 const STORAGE_KEY = 'modbusx_theme'
 const DARK_QUERY = '(prefers-color-scheme: dark)'
 
 const systemTheme = (): Theme => (window.matchMedia?.(DARK_QUERY).matches ? 'dark' : 'light')
 
-const storedTheme = (): Theme | null => {
+const storedTheme = (): ThemePreference => {
   try {
     const value = localStorage.getItem(STORAGE_KEY)
-    return value === 'light' || value === 'dark' ? value : null
+    return value === 'light' || value === 'dark' ? value : 'system'
   } catch {
     // localStorage can throw outright (private mode, blocked site data).
-    return null
+    return 'system'
   }
 }
 
 interface UseTheme {
   /** The theme actually in effect. */
   theme: Theme
-  /** True while following the OS because no explicit choice has been made. */
-  isSystem: boolean
-  toggleTheme: () => void
+  themePreference: ThemePreference
+  setThemePreference: (preference: ThemePreference) => void
 }
 
 /**
@@ -34,7 +34,7 @@ interface UseTheme {
  * the app is open updates it without a restart.
  */
 export function useTheme(): UseTheme {
-  const [explicit, setExplicit] = useState<Theme | null>(storedTheme)
+  const [themePreference, setPreference] = useState<ThemePreference>(storedTheme)
   const [system, setSystem] = useState<Theme>(systemTheme)
 
   useEffect(() => {
@@ -45,21 +45,20 @@ export function useTheme(): UseTheme {
     return () => mq.removeEventListener('change', onChange)
   }, [])
 
-  const theme = explicit ?? system
+  const theme = themePreference === 'system' ? system : themePreference
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
   }, [theme])
 
-  const toggleTheme = useCallback(() => {
-    const next: Theme = theme === 'dark' ? 'light' : 'dark'
+  const setThemePreference = useCallback((next: ThemePreference) => {
     try {
       localStorage.setItem(STORAGE_KEY, next)
     } catch {
       // Not fatal — the choice just will not survive a restart.
     }
-    setExplicit(next)
-  }, [theme])
+    setPreference(next)
+  }, [])
 
-  return { theme, isSystem: explicit === null, toggleTheme }
+  return { theme, themePreference, setThemePreference }
 }

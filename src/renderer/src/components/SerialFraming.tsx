@@ -13,6 +13,8 @@ type Parity = NonNullable<ConnectionSettings['parity']>
 type StopBits = NonNullable<ConnectionSettings['stopBits']>
 
 export interface SerialFramingProps {
+  id?: string
+  disabled?: boolean
   dataBits: DataBits
   parity: Parity
   stopBits: StopBits
@@ -33,13 +35,22 @@ const PARITY_LETTER: Record<Parity, string> = { none: 'N', even: 'E', odd: 'O' }
  * the popover so three selects do not have to fit in the connection row — and
  * so flow control or an inter-frame delay have somewhere to go later.
  */
-const SerialFraming: React.FC<SerialFramingProps> = ({ dataBits, parity, stopBits, onChange }) => {
+const SerialFraming: React.FC<SerialFramingProps> = ({
+  id,
+  disabled,
+  dataBits,
+  parity,
+  stopBits,
+  onChange
+}) => {
   const summary = `${dataBits}${PARITY_LETTER[parity]}${stopBits}`
 
   return (
     <Popover>
       <PopoverTrigger asChild>
         <Button
+          id={id}
+          disabled={disabled}
           variant="outline"
           title={`Data bits ${dataBits}, parity ${parity}, stop bits ${stopBits}`}
           className={cn('w-[74px] shrink-0 justify-between px-2 font-mono', CONTROL_QUIET)}

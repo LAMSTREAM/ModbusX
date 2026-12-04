@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { ConnectionSettings, ModbusRawLog } from '../../../modbus/modbus'
 import TitleBar from './TitleBar'
+import AppSettings from './AppSettings'
 import RegisterBlock from './RegisterBlock'
 import SettingsBar from './SettingsBar'
 import CommandBar from './CommandBar'
@@ -59,7 +60,7 @@ interface MonitorData {
 // --- Main Component ---
 const ModbusDebugger: React.FC = () => {
   const initialConfig = loadConfig()
-  const { theme, toggleTheme } = useTheme()
+  const { themePreference, setThemePreference } = useTheme()
 
   // State
   const [settings, setSettings] = useState<ConnectionSettings>(initialConfig.settings)
@@ -71,6 +72,7 @@ const ModbusDebugger: React.FC = () => {
   // Distinguishes "never connected" from "dropped with an error" for the
   // status indicator; the button label alone cannot tell them apart.
   const [connError, setConnError] = useState<string | null>(null)
+  const [operationError, setOperationError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const [standardFc, setStandardFc] = useState<string>(initialConfig.standardFc || '3')
   const [customFcValue, setCustomFcValue] = useState<string>(initialConfig.customFcValue || '')
@@ -80,6 +82,7 @@ const ModbusDebugger: React.FC = () => {
   const [addrBase, setAddrBase] = useState<number>(initialConfig.addrBase ?? 0)
   const [countParam, setCountParam] = useState<string>(initialConfig.countParam)
   const [autoRead, setAutoRead] = useState(false)
+  const [autoReadInterval, setAutoReadInterval] = useState(initialConfig.autoReadInterval)
   const [monitorData, setMonitorData] = useState<MonitorData | null>(null)
   const [dataFormat, setDataFormat] = useState<DataFormat>(initialConfig.dataFormat)
 
@@ -90,7 +93,8 @@ const ModbusDebugger: React.FC = () => {
 
   // Logs
   const [logs, setLogs] = useState<LogItem[]>([])
-  const [showLogs, setShowLogs] = useState(initialConfig.showLogs)
+  // Log visibility is session-only: each launch starts with the workspace open.
+  const [showLogs, setShowLogs] = useState(false)
   const [showRawLog, setShowRawLog] = useState(initialConfig.showRawLog)
   const showRawLogRef = useRef(initialConfig.showRawLog)
   const logListRef = useRef<HTMLDivElement>(null)
@@ -157,7 +161,7 @@ const ModbusDebugger: React.FC = () => {
       countParam,
       dataFormat,
       customFcMode,
-      showLogs,
+      autoReadInterval,
       showRawLog
     }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(config))
@@ -171,7 +175,7 @@ const ModbusDebugger: React.FC = () => {
     countParam,
     dataFormat,
     customFcMode,
-    showLogs,
+    autoReadInterval,
     showRawLog
   ])
 
@@ -221,13 +225,18 @@ const ModbusDebugger: React.FC = () => {
   // What one auto-read tick does. Kept in a ref and refreshed every render so
   // the interval always runs current logic without listing every field it
   // touches as a dependency — listing them tore the interval down and restarted
-  // the 2s timer on each keystroke in the address or count field.
+  // the timer on each keystroke in the address or count field.
   const autoReadTickRef = useRef<() => void>(() => {})
   useEffect(() => {
     autoReadTickRef.current = () => {
       // Skip this tick rather than stacking a request on top of an in-flight
       // one — overlapping requests on one client time each other out.
-      if (busyRef.current || isWrite) return
+      if (
+        busyRef.current ||
+        isWrite ||
+        getReadRangeError(parseFC(effectiveFc), writeAddress, writeCount)
+      )
+        return
       handleRead(true)
     }
   })
@@ -235,9 +244,9 @@ const ModbusDebugger: React.FC = () => {
   // Auto Read Interval
   useEffect(() => {
     if (!autoRead || !connected) return undefined
-    const interval = setInterval(() => autoReadTickRef.current(), 2000)
+    const interval = setInterval(() => autoReadTickRef.current(), autoReadInterval)
     return () => clearInterval(interval)
-  }, [autoRead, connected])
+  }, [autoRead, connected, autoReadInterval])
 
   // --- GRID CALLBACKS ---
   const handleSelectionStart = useCallback((idx: number) => {
@@ -330,9 +339,11 @@ const ModbusDebugger: React.FC = () => {
       const list = await window.modbusAPI.scanSerialPorts()
       setPorts(list)
       setPortsScanned(true)
+      setOperationError(null)
       if (list.length > 0 && !settings.serialPort) updateInfo('serialPort', list[0].path)
     } catch (e: unknown) {
       setPortsScanned(true)
+      setOperationError(`Serial port scan: ${errMsg(e)}`)
       addLog('SYS', 'Scan Error', errMsg(e))
     }
     // Depends on `settings.serialPort` alone, not the whole settings object:
@@ -340,9 +351,7 @@ const ModbusDebugger: React.FC = () => {
     // the dependency would re-create this on every keystroke in the form.
   }, [settings.serialPort, addLog])
 
-  // Scan whenever RTU becomes the active mode — on launch if the saved config
-  // is RTU, and on every switch back to it. Without this the port dropdown is
-  // empty until the user thinks to press the scan button.
+  // Populate the serial port menu when RTU is selected, including on launch.
   useEffect(() => {
     if (settings.mode === 'RTU') void scanPorts()
   }, [settings.mode, scanPorts])
@@ -351,6 +360,8 @@ const ModbusDebugger: React.FC = () => {
     if (busyRef.current) return
     busyRef.current = true
     setSending(true)
+    setConnError(null)
+    setOperationError(null)
     try {
       if (connected) {
         await minDelay(window.modbusAPI.disconnect())
@@ -359,7 +370,10 @@ const ModbusDebugger: React.FC = () => {
         setAutoRead(false)
         addLog('SYS', 'Disconnected')
       } else {
-        if (settings.mode === 'RTU' && !settings.serialPort) return alert('Select Port')
+        if (settings.mode === 'RTU' && !settings.serialPort) {
+          setConnError('Select a serial port before connecting.')
+          return
+        }
         await minDelay(window.modbusAPI.connect(settings))
         setConnected(true)
         setConnError(null)
@@ -409,7 +423,9 @@ const ModbusDebugger: React.FC = () => {
           )
       }
       await (silent ? execute() : minDelay(execute()))
+      setOperationError(null)
     } catch (e: unknown) {
+      setOperationError(`Read failed: ${errMsg(e)}`)
       addLog('SYS', 'Read Error', errMsg(e))
     } finally {
       busyRef.current = false
@@ -462,6 +478,7 @@ const ModbusDebugger: React.FC = () => {
         // Exec can read again. Preserve edits made while the request was in flight.
         setMonitorData((prev) => (prev === monitorData ? { ...prev, editedAddresses: [] } : prev))
         addLog('SYS', `Write OK to ${formatAddress(startAddr, addrFormat, addrBase)}`)
+        setOperationError(null)
 
         // Auto Refresh
         if (connected && WRITE_CODES.includes(writeFC)) {
@@ -490,12 +507,14 @@ const ModbusDebugger: React.FC = () => {
               return { ...prev, values: nextVals }
             })
           } catch (e: unknown) {
+            setOperationError(`Write succeeded; read-back failed: ${errMsg(e)}`)
             addLog('SYS', 'Write succeeded; read-back failed', errMsg(e))
           }
         }
       }
       await minDelay(execute())
     } catch (e: unknown) {
+      setOperationError(`Write failed: ${errMsg(e)}`)
       addLog('SYS', 'Write Error', errMsg(e))
     } finally {
       busyRef.current = false
@@ -506,6 +525,7 @@ const ModbusDebugger: React.FC = () => {
   const handleMainAction = () => {
     if (!connected || busyRef.current) return
     if (isWrite && writeRangeError) {
+      setOperationError(`Write failed: ${writeRangeError}`)
       addLog('SYS', 'Write Error', writeRangeError)
       return
     }
@@ -586,50 +606,60 @@ const ModbusDebugger: React.FC = () => {
   ])
   return (
     <div className="flex h-full w-full flex-col bg-background">
-      {/* 0. Title bar — the window is frameless, so this is the app's own
-          chrome: drag region, identity, theme toggle and window controls. */}
-      <TitleBar theme={theme} onToggleTheme={toggleTheme} />
-
-      {/* Everything below the title bar keeps the page padding. */}
-      <div className="flex min-h-0 flex-1 flex-col gap-4 p-5">
-        {/* 1. Settings */}
-        <SettingsBar
-          settings={settings}
-          updateInfo={updateInfo}
-          ports={ports}
-          portsScanned={portsScanned}
-          scanPorts={scanPorts}
-          connected={connected}
-          sending={sending}
-          connError={connError}
-          onConnect={handleConnect}
-          preventEnter={preventEnter}
-        />
-
-        {/* 2. Commands */}
-        <CommandBar
-          customFcMode={customFcMode}
-          setCustomFcMode={setCustomFcMode}
-          standardFc={standardFc}
-          setStandardFc={setStandardFc}
-          customFcValue={customFcValue}
-          setCustomFcValue={setCustomFcValue}
-          address={address}
-          setAddress={setAddress}
-          countParam={countParam}
-          setCountParam={setCountParam}
-          autoRead={autoRead}
-          setAutoRead={setAutoRead}
-          addrFormat={addrFormat}
-          toggleAddrFormat={toggleAddrFormat}
+      <TitleBar>
+        <AppSettings
           addrBase={addrBase}
           setAddrBase={setAddrBase}
-          effectiveFc={effectiveFc}
-          writeMode={isWrite}
-          connected={connected}
-          sending={sending}
-          onMainAction={handleMainAction}
+          themePreference={themePreference}
+          setThemePreference={setThemePreference}
+          autoReadInterval={autoReadInterval}
+          setAutoReadInterval={setAutoReadInterval}
         />
+      </TitleBar>
+
+      {/* Everything below the title bar keeps the page padding. */}
+      <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
+        <div className="shrink-0 overflow-hidden rounded-lg border bg-card">
+          {/* 1. Settings */}
+          <SettingsBar
+            settings={settings}
+            updateInfo={updateInfo}
+            ports={ports}
+            portsScanned={portsScanned}
+            scanPorts={scanPorts}
+            connected={connected}
+            sending={sending}
+            connError={connError}
+            onConnect={handleConnect}
+            preventEnter={preventEnter}
+          />
+
+          {/* 2. Commands */}
+          <CommandBar
+            customFcMode={customFcMode}
+            setCustomFcMode={setCustomFcMode}
+            standardFc={standardFc}
+            setStandardFc={setStandardFc}
+            customFcValue={customFcValue}
+            setCustomFcValue={setCustomFcValue}
+            address={address}
+            setAddress={setAddress}
+            countParam={countParam}
+            setCountParam={setCountParam}
+            autoRead={autoRead}
+            autoReadInterval={autoReadInterval}
+            setAutoRead={setAutoRead}
+            addrFormat={addrFormat}
+            toggleAddrFormat={toggleAddrFormat}
+            addrBase={addrBase}
+            effectiveFc={effectiveFc}
+            writeMode={isWrite}
+            connected={connected}
+            sending={sending}
+            operationError={connError ? `Connection failed: ${connError}` : operationError}
+            onMainAction={handleMainAction}
+          />
+        </div>
 
         {/* 3. Data Monitor — `gridContent` is passed as a child rather than built
             inside DataMonitor, for two reasons. Building it there would re-derive

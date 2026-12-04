@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useId, useMemo, useState } from 'react'
 import { Check, ChevronDown, Copy } from 'lucide-react'
 import type { LogItem } from '../lib/modbus-config'
 import { Button } from './ui/button'
@@ -37,6 +37,7 @@ const LogPane: React.FC<LogPaneProps> = ({
   // "All" chip resets to.
   const [hidden, setHidden] = useState<Set<LogItem['dir']>>(new Set())
   const [copied, setCopied] = useState(false)
+  const listId = useId()
 
   const visible = useMemo(
     () => (hidden.size === 0 ? logs : logs.filter((l) => !hidden.has(l.dir))),
@@ -78,7 +79,7 @@ const LogPane: React.FC<LogPaneProps> = ({
         // bg-background is explicit and load-bearing: Card defaults to
         // bg-card, which is the Data Monitor panel's fill, not this one's.
         // Without the override the Logs panel would silently change colour.
-        'flex flex-col gap-0 overflow-hidden rounded-lg border border-border bg-background py-0 shadow-none transition-[flex]',
+        'flex min-h-0 min-w-0 flex-col gap-0 overflow-hidden rounded-lg border border-border bg-background py-0 shadow-none transition-[flex]',
         showLogs ? 'flex-1' : 'flex-[0_0_36px]'
       )}
     >
@@ -88,14 +89,20 @@ const LogPane: React.FC<LogPaneProps> = ({
           showLogs && 'border-b'
         )}
       >
-        <span className="truncate text-[11px] font-bold tracking-wide text-foreground">
+        <button
+          type="button"
+          onClick={() => setShowLogs(!showLogs)}
+          aria-expanded={showLogs}
+          aria-controls={listId}
+          className="min-w-0 flex-1 truncate text-left text-[11px] font-bold tracking-wide text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+        >
           LOGS
           {visible.length > 0 && !showLogs && (
             <span className="ml-2 font-normal text-muted-foreground">
               {visible[visible.length - 1].msg}
             </span>
           )}
-        </span>
+        </button>
 
         {/* One flex row owns the spacing. Previously each control carried its
             own margin and its own height, so the gaps between them did not
@@ -174,6 +181,8 @@ const LogPane: React.FC<LogPaneProps> = ({
             variant="ghost"
             size="icon"
             aria-label={showLogs ? 'Collapse log pane' : 'Expand log pane'}
+            aria-expanded={showLogs}
+            aria-controls={listId}
             onClick={() => setShowLogs(!showLogs)}
             className="size-7 rounded-md text-muted-foreground hover:bg-background hover:text-foreground"
           >
@@ -186,8 +195,10 @@ const LogPane: React.FC<LogPaneProps> = ({
         </div>
       </div>
       <div
+        id={listId}
         ref={listRef}
-        className="flex-1 overflow-y-auto px-3 py-2 font-mono text-xs leading-normal"
+        hidden={!showLogs}
+        className="min-h-0 flex-1 overflow-y-auto px-3 py-2 font-mono text-xs leading-normal"
       >
         {visible.length === 0 && logs.length > 0 && (
           <div className="py-2 text-faint">All {logs.length} entries hidden by the filter.</div>
@@ -203,7 +214,10 @@ const LogPane: React.FC<LogPaneProps> = ({
             >
               {l.dir}
             </span>
-            <span className="text-muted-foreground">{l.msg}</span>
+            <span className="min-w-0 break-words text-muted-foreground">
+              {l.msg}
+              {l.detail && <span className="ml-2 text-faint">{l.detail}</span>}
+            </span>
           </div>
         ))}
       </div>

@@ -3,6 +3,7 @@ import { ConnectionSettings } from '../../../modbus/modbus'
 // --- Constants ---
 export const STORAGE_KEY = 'modbus_debugger_config'
 export const MAX_LOG_ENTRIES = 100
+export const DEFAULT_AUTO_READ_INTERVAL = 1000
 
 export const BAUD_RATES = [
   110, 300, 600, 1200, 2400, 4800, 9600, 14400, 19200, 38400, 56000, 57600, 115200, 128000, 256000
@@ -49,7 +50,7 @@ export interface SavedConfig {
   countParam: string
   dataFormat: DataFormat
   customFcMode: boolean
-  showLogs: boolean
+  autoReadInterval: number
   showRawLog: boolean
 }
 
@@ -72,6 +73,12 @@ export const loadConfig = (): SavedConfig => {
         // reach the arithmetic.
         addrBase: 0,
         ...parsed,
+        autoReadInterval:
+          Number.isInteger(parsed.autoReadInterval) &&
+          parsed.autoReadInterval >= 1 &&
+          parsed.autoReadInterval <= 2147483647
+            ? parsed.autoReadInterval
+            : DEFAULT_AUTO_READ_INTERVAL,
         // DEC_U/DEC_S were renamed to UINT16/SINT16. A config saved under the
         // old names would otherwise select nothing and render every cell blank.
         dataFormat: LEGACY_FORMATS[parsed.dataFormat] ?? parsed.dataFormat,
@@ -91,7 +98,7 @@ export const loadConfig = (): SavedConfig => {
     countParam: '10',
     dataFormat: 'UINT16',
     customFcMode: false,
-    showLogs: true,
+    autoReadInterval: DEFAULT_AUTO_READ_INTERVAL,
     showRawLog: false
   }
 }

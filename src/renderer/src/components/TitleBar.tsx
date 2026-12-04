@@ -1,13 +1,10 @@
 import React, { useEffect, useState } from 'react'
 import { Minus, Square, Copy, X } from 'lucide-react'
 import BrandMark from './BrandMark'
-import ThemeToggle from './ThemeToggle'
 import { cn } from '../lib/utils'
-import type { Theme } from '../hooks/useTheme'
 
 interface TitleBarProps {
-  theme: Theme
-  onToggleTheme: () => void
+  children?: React.ReactNode
 }
 
 const isMac = window.windowAPI?.platform === 'darwin'
@@ -22,7 +19,7 @@ const isMac = window.windowAPI?.platform === 'darwin'
  * un-clickable — the drag region swallows the press before it reaches the
  * button.
  */
-const TitleBar: React.FC<TitleBarProps> = ({ theme, onToggleTheme }) => {
+const TitleBar: React.FC<TitleBarProps> = ({ children }) => {
   const [maximized, setMaximized] = useState(false)
 
   useEffect(() => {
@@ -54,7 +51,7 @@ const TitleBar: React.FC<TitleBarProps> = ({ theme, onToggleTheme }) => {
         className="flex h-full items-center gap-1 pr-1"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
-        <ThemeToggle theme={theme} onToggle={onToggleTheme} />
+        {children}
 
         {/* macOS already draws its own controls; only Windows and Linux need these. */}
         {!isMac && (

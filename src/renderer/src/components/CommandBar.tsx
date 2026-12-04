@@ -1,4 +1,5 @@
 import React from 'react'
+import { AlertCircle, ArrowRight, LoaderCircle, Play, Square } from 'lucide-react'
 import { FUNCTION_CODES, type AddressFormat } from '../lib/modbus-config'
 import { getReadRangeError, getWriteRangeError, parseFC, toWireAddress } from '../lib/modbus-format'
 import { Button } from './ui/button'
@@ -6,7 +7,7 @@ import { Input } from './ui/input'
 import { Label } from './ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 import { cn } from '../lib/utils'
-import { CONTROL, CONTROL_QUIET, LABEL, ROW } from '../lib/ui-density'
+import { CONTROL, CONTROL_QUIET, LABEL } from '../lib/ui-density'
 
 export interface CommandBarProps {
   customFcMode: boolean
@@ -20,22 +21,20 @@ export interface CommandBarProps {
   countParam: string
   setCountParam: (v: string) => void
   autoRead: boolean
+  autoReadInterval: number
   setAutoRead: (v: boolean) => void
   addrFormat: AddressFormat
   toggleAddrFormat: () => void
   /** Display offset; the wire address is `typed - addrBase`. */
   addrBase: number
-  setAddrBase: (v: number) => void
   effectiveFc: string
   writeMode: boolean
   connected: boolean
   sending: boolean
+  operationError: string | null
   onMainAction: () => void
 }
 
-// The two joined pairs below fake a segmented control the way the pre-rewrite
-// markup did: kill the inner border and split the radii. shadcn's input-group
-// is deliberately not used — it would restructure the DOM that AC6 pins.
 const JOIN_LEFT = 'rounded-r-none border-r-0'
 const JOIN_RIGHT = 'rounded-l-none'
 
@@ -51,19 +50,18 @@ const CommandBar: React.FC<CommandBarProps> = ({
   countParam,
   setCountParam,
   autoRead,
+  autoReadInterval,
   setAutoRead,
   addrFormat,
   toggleAddrFormat,
   addrBase,
-  setAddrBase,
   effectiveFc,
   writeMode,
   connected,
   sending,
+  operationError,
   onMainAction
 }) => {
-  // Inline validation. Previously an unparseable address or an over-length
-  // count only surfaced as "Read Error" in the log after a round trip.
   const wireAddr = toWireAddress(address, addrFormat, addrBase)
   const count = Number(countParam)
   const isRead = !writeMode
@@ -76,144 +74,206 @@ const CommandBar: React.FC<CommandBarProps> = ({
         ? 'Above 0xFFFF'
         : null
 
-  const countError = (isRead ? getReadRangeError : getWriteRangeError)(
-    parseFC(effectiveFc),
-    wireAddr,
-    count
-  )
-  const invalid = Boolean(addrError || countError)
+  const fc = parseFC(effectiveFc)
+  const emptyCustomFc = customFcMode && customFcValue.trim() === ''
+  const fcError =
+    !emptyCustomFc && (!Number.isInteger(fc) || fc < 1 || fc > 0x7f)
+      ? 'Use a function code from 1 to 127'
+      : null
+  const rangeError = (isRead ? getReadRangeError : getWriteRangeError)(fc, wireAddr, count)
+  const countError = emptyCustomFc || fcError || addrError ? null : rangeError
+  const invalid = Boolean(emptyCustomFc || fcError || addrError || countError)
+  const errors = [
+    fcError && `Function: ${fcError}`,
+    addrError && `Address: ${addrError}`,
+    countError && `Count / range: ${countError}`,
+    operationError
+  ].filter(Boolean)
+  const submitOnEnter = (e: React.KeyboardEvent): void => {
+    if (e.key === 'Enter' && !invalid) onMainAction()
+  }
 
   return (
-    <div className={ROW}>
-      <div className="shrink-0 grow-0 basis-[300px]">
-        <Label className={LABEL}>Function</Label>
-        <div className="flex">
-          {customFcMode ? (
-            <Input
-              className={cn(CONTROL, 'w-[230px]', JOIN_LEFT)}
-              value={customFcValue}
-              onChange={(e) => setCustomFcValue(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && onMainAction()}
-              placeholder="FC (e.g. 0x06)"
-            />
-          ) : (
-            <Select value={standardFc} onValueChange={setStandardFc}>
-              <SelectTrigger className={cn(CONTROL, 'w-[230px] font-mono', JOIN_LEFT)}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {FUNCTION_CODES.map((fc) => (
-                  <SelectItem key={fc.value} value={fc.value}>
-                    <span className="font-mono">{fc.label}</span>
-                    <span className="ml-2 text-muted-foreground">{fc.name}</span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-          <Button
-            variant="outline"
-            onClick={() => setCustomFcMode(!customFcMode)}
-            className={cn('w-[70px] px-0 text-[11px] font-semibold', CONTROL_QUIET, JOIN_RIGHT)}
-          >
-            {customFcMode ? 'Custom' : 'Std'}
-          </Button>
+    <section aria-label="Request" className="border-t">
+      <div className="grid grid-cols-[minmax(260px,1.4fr)_minmax(140px,1fr)_80px_196px] items-start gap-2 p-2">
+        <div className="min-w-0">
+          <Label htmlFor="request-function" className={LABEL}>
+            Function
+          </Label>
+          <div className="flex min-w-0">
+            {customFcMode ? (
+              <Input
+                id="request-function"
+                aria-invalid={Boolean(fcError)}
+                aria-describedby={fcError ? 'request-status' : undefined}
+                className={cn(CONTROL, 'min-w-0 flex-1 font-mono', JOIN_LEFT)}
+                value={customFcValue}
+                onChange={(e) => setCustomFcValue(e.target.value)}
+                onKeyDown={submitOnEnter}
+                placeholder="FC (e.g. 0x06)"
+              />
+            ) : (
+              <Select value={standardFc} onValueChange={setStandardFc}>
+                <SelectTrigger
+                  id="request-function"
+                  className={cn(CONTROL, 'min-w-0 flex-1', JOIN_LEFT)}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {FUNCTION_CODES.map((fc) => (
+                    <SelectItem key={fc.value} value={fc.value}>
+                      <span className="font-mono">{fc.label}</span>
+                      <span className="ml-2 text-muted-foreground">{fc.name}</span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+            <Button
+              variant="outline"
+              onClick={() => {
+                if (!customFcMode) setCustomFcValue('')
+                setCustomFcMode(!customFcMode)
+              }}
+              aria-label={customFcMode ? 'Use standard function code' : 'Use custom function code'}
+              aria-pressed={customFcMode}
+              className={cn(
+                CONTROL_QUIET,
+                'w-16 shrink-0 px-0 text-[11px] font-semibold',
+                JOIN_RIGHT
+              )}
+            >
+              {customFcMode ? 'Custom' : 'Std'}
+            </Button>
+          </div>
         </div>
-      </div>
-      <div className="flex-[1_1_120px]">
-        <Label className={LABEL}>
-          Address ({addrFormat})
-          {addrBase !== 0 && (
-            <span className="ml-1.5 font-normal text-muted-foreground">
-              wire {Number.isNaN(wireAddr) ? '—' : wireAddr}
-            </span>
-          )}
-        </Label>
-        <div className="flex">
+        <div className="min-w-0">
+          <Label htmlFor="request-address" className={cn(LABEL, 'truncate')}>
+            Address ({addrFormat})
+          </Label>
+          <div className="flex">
+            <Input
+              id="request-address"
+              aria-invalid={Boolean(addrError)}
+              aria-describedby={addrError ? 'request-status' : undefined}
+              title={addrError ?? undefined}
+              className={cn(
+                CONTROL,
+                'min-w-0 flex-1 font-mono',
+                JOIN_LEFT,
+                addrError && 'border-destructive focus-visible:border-destructive'
+              )}
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              onKeyDown={submitOnEnter}
+            />
+            {/* Stays a Button, not a ToggleGroup: toggleAddrFormat converts the
+              address VALUE as a side effect, which a value-driven ToggleGroup
+              would obscure. */}
+            <Button
+              variant="outline"
+              onClick={toggleAddrFormat}
+              aria-label={`Address format ${addrFormat}; switch to ${addrFormat === 'HEX' ? 'DEC' : 'HEX'}`}
+              className={cn(
+                CONTROL_QUIET,
+                'w-12 shrink-0 px-0 text-[11px] font-semibold',
+                JOIN_RIGHT
+              )}
+            >
+              {addrFormat}
+            </Button>
+          </div>
+        </div>
+        <div>
+          <Label htmlFor="request-count" className={LABEL}>
+            Count
+          </Label>
           <Input
-            aria-invalid={Boolean(addrError)}
-            title={addrError ?? undefined}
+            id="request-count"
+            aria-invalid={Boolean(countError)}
+            aria-describedby={countError ? 'request-status' : undefined}
+            title={countError ?? undefined}
             className={cn(
               CONTROL,
               'w-full font-mono',
-              JOIN_LEFT,
-              addrError && 'border-destructive focus-visible:border-destructive'
+              countError && 'border-destructive focus-visible:border-destructive'
             )}
-            value={address}
-            onChange={(e) => setAddress(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && onMainAction()}
+            value={countParam}
+            onChange={(e) => setCountParam(e.target.value)}
+            onKeyDown={submitOnEnter}
           />
-          {/* Stays a Button, not a ToggleGroup: toggleAddrFormat converts the
-              address VALUE as a side effect, which a value-driven ToggleGroup
-              would obscure. */}
+        </div>
+        <div className="flex items-center gap-2 self-end">
+          <div className="w-20 shrink-0">
+            {(isRead || customFcMode) && (
+              <Button
+                onClick={() => setAutoRead(!autoRead)}
+                disabled={!connected || ((writeMode || invalid) && !autoRead)}
+                title={writeMode ? 'Auto-read pauses while edits are pending' : undefined}
+                className={cn(
+                  'h-9 w-full border-0 font-semibold',
+                  autoRead
+                    ? 'bg-success text-success-foreground hover:bg-success/90'
+                    : CONTROL_QUIET
+                )}
+              >
+                {autoRead ? <Square size={12} /> : <Play size={12} />}
+                {autoRead ? 'Stop' : 'Auto'}
+              </Button>
+            )}
+          </div>
           <Button
-            variant="outline"
-            onClick={toggleAddrFormat}
-            className={cn('w-[50px] px-0 text-[11px] font-semibold', CONTROL_QUIET, JOIN_RIGHT)}
+            onClick={onMainAction}
+            disabled={!connected || sending || invalid}
+            title={invalid ? (fcError ?? addrError ?? countError ?? undefined) : undefined}
+            className="h-9 flex-1 border-0 bg-action font-semibold text-action-foreground hover:bg-action/90"
           >
-            {addrFormat}
+            {sending ? (
+              <LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" />
+            ) : (
+              <ArrowRight size={14} />
+            )}
+            {sending ? 'Wait…' : 'Exec'}
           </Button>
         </div>
-        {addrError && <p className="mt-1 text-[11px] text-destructive">{addrError}</p>}
       </div>
-
-      {/* Base sits beside Address, not with the connection settings: it changes
-          what the number in that field MEANS, which is the same kind of thing
-          as the HEX/DEC toggle. It gets its own caption because unlabelled it
-          reads as an orphan between Address and Count. */}
-      <div className="shrink-0 grow-0 basis-[92px]">
-        <Label className={LABEL} title="The display address that maps to wire register 0">
-          Base
-        </Label>
-        <Input
-          type="number"
-          title="Base offset — the display address of wire register 0"
-          className={cn(CONTROL, 'w-full font-mono')}
-          value={addrBase}
-          onChange={(e) => setAddrBase(parseInt(e.target.value, 10) || 0)}
-          onKeyDown={(e) => e.key === 'Enter' && onMainAction()}
-        />
-      </div>
-      <div className="shrink-0 grow-0 basis-25">
-        <Label className={LABEL}>Count</Label>
-        <Input
-          aria-invalid={Boolean(countError)}
-          title={countError ?? undefined}
-          className={cn(
-            CONTROL,
-            'w-full font-mono',
-            countError && 'border-destructive focus-visible:border-destructive'
-          )}
-          value={countParam}
-          onChange={(e) => setCountParam(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && onMainAction()}
-        />
-        {countError && <p className="mt-1 text-[11px] text-destructive">{countError}</p>}
-      </div>
-      <div className="flex items-end gap-2">
-        {(isRead || customFcMode) && (
-          <Button
-            onClick={() => setAutoRead(!autoRead)}
-            disabled={!connected || (writeMode && !autoRead)}
-            title={writeMode ? 'Auto-read pauses while edits are pending' : undefined}
-            className={cn(
-              'w-20 border-0 font-semibold',
-              autoRead ? 'bg-success text-success-foreground hover:bg-success/90' : CONTROL_QUIET
-            )}
-          >
-            {autoRead ? 'Stop' : 'Auto'}
-          </Button>
+      {/* This strip always occupies the same space, regardless of message length.
+          Keeping validation outside the field columns preserves every baseline. */}
+      <div
+        className={cn(
+          'flex h-7 min-w-0 items-start gap-1.5 border-t px-2',
+          errors.length ? 'bg-destructive/5 text-destructive' : 'bg-muted/40 text-muted-foreground'
         )}
-        <Button
-          onClick={onMainAction}
-          disabled={!connected || sending || invalid}
-          title={invalid ? (addrError ?? countError ?? undefined) : undefined}
-          className="w-25 border-0 bg-action font-semibold text-action-foreground hover:bg-action/90"
+      >
+        {errors.length > 0 && (
+          <AlertCircle size={13} className="mt-1.5 shrink-0" aria-hidden="true" />
+        )}
+        <div
+          id="request-status"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          tabIndex={0}
+          className="h-full min-w-0 flex-1 overflow-y-auto py-1 text-[11px] leading-[18px] break-words focus-visible:outline-2 focus-visible:outline-ring"
         >
-          {sending ? '...' : 'Exec'}
-        </Button>
+          {errors.length > 0 ? (
+            errors.join(' · ')
+          ) : (
+            <>
+              {connected
+                ? autoRead
+                  ? `Auto-read every ${autoReadInterval} ms`
+                  : 'Ready to execute'
+                : 'Connect to execute · Edit values offline'}
+              <span className="ml-3">
+                Base {addrBase} · Wire address {Number.isNaN(wireAddr) ? '—' : wireAddr}
+              </span>
+            </>
+          )}
+        </div>
       </div>
-    </div>
+    </section>
   )
 }
 
