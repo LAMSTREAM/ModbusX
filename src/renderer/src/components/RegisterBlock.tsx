@@ -67,8 +67,8 @@ const RegisterBlock = memo<RegisterBlockProps>(
   }) => {
     const [editingVal, setEditingVal] = useState<string>('')
     const [isEditing, setIsEditing] = useState(false)
-    // Display is lossy for some formats (ASCII shows non-printables as '∙',
-    // FLOAT rounds to 4 places), so re-parsing an
+    // Display is lossy for ASCII (non-printables show as '∙') and for a FLOAT
+    // NaN (its payload bits are not shown), so re-parsing an
     // untouched cell would corrupt it. Track actual input so deliberately
     // re-entering the same value (including zero) still marks a custom write.
     const changedRef = useRef(false)

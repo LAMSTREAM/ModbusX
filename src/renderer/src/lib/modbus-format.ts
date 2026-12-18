@@ -93,6 +93,22 @@ const isPrintable = (b: number): boolean => b > 31 && b < 127
  */
 const NON_PRINTABLE = '∙'
 
+/**
+ * Shortest decimal text that reads back as exactly this float32, so the cell
+ * shows every digit the register holds and nothing it does not: 50.01 stays
+ * "50.01" (not "50.00999832") and 0.12345678 is not cut to "0.1235". Nine
+ * significant digits always identify a float32; most values need far fewer.
+ */
+const formatFloat32 = (x: number): string => {
+  if (!Number.isFinite(x)) return String(x)
+  let n = x
+  for (let p = 1; p <= 9; p++) {
+    n = Number(x.toPrecision(p))
+    if (Math.fround(n) === x) break
+  }
+  return String(n)
+}
+
 export const formatValue = (
   value: number,
   nextValue: number | undefined,
@@ -114,7 +130,7 @@ export const formatValue = (
       const view = new DataView(buf)
       view.setUint16(0, value, false)
       view.setUint16(2, nextValue || 0, false)
-      return view.getFloat32(0, false).toFixed(4)
+      return formatFloat32(view.getFloat32(0, false))
     }
     case 'ASCII': {
       const hi = (value >> 8) & 0xff
