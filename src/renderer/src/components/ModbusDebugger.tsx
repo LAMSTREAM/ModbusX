@@ -191,6 +191,13 @@ const ModbusDebugger: React.FC = () => {
   const writeCount = parseCount(countParam)
   // RTU slave 0 is a broadcast: devices never answer it, so a read can only time out.
   const rtuBroadcast = settings.mode === 'RTU' && settings.slaveId === 0
+  // A write to RTU slave 0 reaches every device on the bus, so each one needs
+  // the operator's explicit confirmation; it is cleared after every attempt.
+  const broadcastWrite = isWrite && rtuBroadcast
+  const [broadcastConfirmed, setBroadcastConfirmed] = useState(false)
+  useEffect(() => {
+    if (!broadcastWrite) setBroadcastConfirmed(false)
+  }, [broadcastWrite])
   const writeRangeError = getWriteRangeError(fcNum, writeAddress, writeCount)
   // Polls replace the grid every tick, so cells are locked while they run.
   const cellsReadOnly = autoRead && !isWrite
@@ -675,6 +682,8 @@ const ModbusDebugger: React.FC = () => {
 
         const written = new Map<number, number>()
         const doneRuns: string[] = []
+        // Main reports an RTU slave-0 write as a broadcast: sent, no reply awaited.
+        let broadcastSent = false
         // Clear the edit flag only where the cell still holds what was sent, so
         // an edit made while the request was in flight stays pending.
         const clearWritten = (): void =>
@@ -693,11 +702,12 @@ const ModbusDebugger: React.FC = () => {
           const words = run.map((a) => snapshot.values[a - snapshot.startAddr] ?? 0)
           const payload: number[] | boolean[] = isCoil ? words.map((v) => v !== 0) : words
           try {
-            await window.modbusAPI.write({
+            const result = await window.modbusAPI.write({
               functionCode: writeFC,
               address: run[0],
               values: single ? payload[0] : payload
             })
+            if (result?.broadcast) broadcastSent = true
           } catch (e: unknown) {
             clearWritten()
             const pending = edited.length - written.size
@@ -711,11 +721,16 @@ const ModbusDebugger: React.FC = () => {
           doneRuns.push(runLabel(run))
         }
         clearWritten()
-        addLog('SYS', `Write OK to ${doneRuns.join(', ')}`)
+        addLog(
+          'SYS',
+          broadcastSent
+            ? `Broadcast sent to ${doneRuns.join(', ')} (no reply expected)`
+            : `Write OK to ${doneRuns.join(', ')}`
+        )
         setOperationError(null)
 
-        // Auto Refresh
-        if (connected && WRITE_CODES.includes(writeFC)) {
+        // Auto Refresh. A broadcast has no device to read back from.
+        if (connected && !broadcastSent && WRITE_CODES.includes(writeFC)) {
           // Read back with the matching read code so the refresh looks at the
           // same address space that was just written.
           const readFc = COIL_CODES.includes(writeFC) ? 1 : 3
@@ -756,6 +771,8 @@ const ModbusDebugger: React.FC = () => {
     } finally {
       busyRef.current = false
       setSending(false)
+      // One confirmation covers one broadcast attempt.
+      setBroadcastConfirmed(false)
     }
   }
 
@@ -773,6 +790,12 @@ const ModbusDebugger: React.FC = () => {
     if (isWrite && writeRangeError) {
       setOperationError(`Write failed: ${writeRangeError}`)
       addLog('SYS', 'Write Error', { detail: writeRangeError, level: 'error' })
+      return
+    }
+    if (broadcastWrite && !broadcastConfirmed) {
+      const msg = 'Confirm the broadcast first: slave ID 0 reaches every device on the bus'
+      setOperationError(`Write not sent: ${msg}`)
+      addLog('SYS', 'Write not sent', { detail: msg, level: 'error' })
       return
     }
     if (isWrite) handleWrite()
@@ -921,6 +944,8 @@ const ModbusDebugger: React.FC = () => {
             setCustomFcValue={setCustomFcValue}
             customDirection={customDirection}
             rtuBroadcast={rtuBroadcast}
+            broadcastConfirmed={broadcastConfirmed}
+            setBroadcastConfirmed={setBroadcastConfirmed}
             setCustomDirection={setCustomDirection}
             editedCount={monitorData?.editedAddresses.length ?? 0}
             address={address}

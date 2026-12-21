@@ -5,9 +5,16 @@ import {
   ModbusConnectionState,
   ModbusReadParams,
   ModbusWriteParams,
+  ModbusWriteResult,
   ModbusReadResult
 } from './modbus'
-import { ByteStream, defaultIdleGap, rawTransaction, RawTransactionResult } from './modbus-raw'
+import {
+  ByteStream,
+  defaultIdleGap,
+  rawSendRtu,
+  rawTransaction,
+  RawTransactionResult
+} from './modbus-raw'
 
 const STANDARD_READ_CODES = [0x01, 0x02, 0x03, 0x04]
 const STANDARD_WRITE_CODES = [0x05, 0x06, 0x0f, 0x10]
@@ -34,6 +41,12 @@ const OWN_LAYOUT_CODES: Record<number, string> = {
   0x2b: 'Encapsulated Interface Transport'
 }
 const CLOSE_GRACE_MS = 2000
+/**
+ * Quiet time after an RTU broadcast before the next request, so every device
+ * has finished applying it. The Modbus serial line guide puts the turnaround
+ * delay at 100-200 ms; the upper end is used.
+ */
+const BROADCAST_TURNAROUND_MS = 200
 const DEFAULT_TIMEOUT_MS = 1000
 /**
  * Floor for opening a link. The response timeout can be far shorter than a
@@ -268,15 +281,20 @@ export class ModbusClient {
     })
   }
 
-  async write(params: ModbusWriteParams): Promise<void> {
+  async write(params: ModbusWriteParams): Promise<ModbusWriteResult> {
     validateWrite(params)
     return this.mutex.run(async () => {
       const client = this.requireClient()
 
+      if (this.mode === 'RTU' && this.slaveId === 0) {
+        await this.broadcast(client, params)
+        return { broadcast: true }
+      }
+
       if (!STANDARD_WRITE_CODES.includes(params.functionCode)) {
         const body = this.createCustomWritePayload(params.address, params.values as number[])
         await this.rawRequest(client, params.functionCode, body)
-        return
+        return { broadcast: false }
       }
 
       switch (params.functionCode) {
@@ -293,7 +311,61 @@ export class ModbusClient {
           await client.writeRegisters(params.address, params.values as number[])
           break
       }
+      return { broadcast: false }
     })
+  }
+
+  /**
+   * RTU slave 0 is a broadcast: every device on the bus applies the write and
+   * none replies. modbus-serial has no unit-0 handling and would wait out the
+   * timeout and report a failure, so the frame is built and sent here, with no
+   * reply awaited. The bus is then left quiet for a turnaround delay so the
+   * devices can finish before the next request.
+   */
+  private async broadcast(client: ModbusRTU, params: ModbusWriteParams): Promise<void> {
+    const stream = this.getStream(client)
+    if (!stream) {
+      throw new Error(
+        'Cannot send a broadcast: underlying stream is unavailable (modbus-serial internals may have changed)'
+      )
+    }
+    const { functionCode: fc, address, values } = params
+    let body: Buffer
+    if (fc === 0x05 || fc === 0x06) {
+      body = Buffer.alloc(4)
+      body.writeUInt16BE(address, 0)
+      body.writeUInt16BE(fc === 0x05 ? (values ? 0xff00 : 0x0000) : (values as number), 2)
+    } else if (fc === 0x0f) {
+      const bits = values as boolean[]
+      const bytes = Math.ceil(bits.length / 8)
+      body = Buffer.alloc(5 + bytes)
+      body.writeUInt16BE(address, 0)
+      body.writeUInt16BE(bits.length, 2)
+      body.writeUInt8(bytes, 4)
+      bits.forEach((on, i) => {
+        if (on) body[5 + (i >> 3)] |= 1 << (i & 7)
+      })
+    } else if (fc === 0x10) {
+      const words = values as number[]
+      body = Buffer.alloc(5 + words.length * 2)
+      body.writeUInt16BE(address, 0)
+      body.writeUInt16BE(words.length, 2)
+      body.writeUInt8(words.length * 2, 4)
+      words.forEach((w, i) => body.writeUInt16BE(w, 5 + i * 2))
+    } else {
+      body = Buffer.from(this.createCustomWritePayload(address, values as number[]))
+    }
+    try {
+      await withTimeout(
+        rawSendRtu(stream, { slaveId: 0, functionCode: fc, body }),
+        this.timeout,
+        `Timed out after ${this.timeout}ms sending the broadcast frame`
+      )
+      await new Promise((resolve) => setTimeout(resolve, BROADCAST_TURNAROUND_MS))
+    } finally {
+      // An adapter echo of the frame must not be parsed by the next request.
+      this.resetPortBuffer(client)
+    }
   }
 
   /**

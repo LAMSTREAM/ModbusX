@@ -357,6 +357,32 @@ export function rawTransaction(
   })
 }
 
+/**
+ * Send one RTU frame and expect no reply: a broadcast (slave 0), which no
+ * device answers. Resolves once the frame has been handed to the port and,
+ * where the stream supports it, transmitted (`drain`).
+ */
+export function rawSendRtu(
+  stream: ByteStream,
+  options: Pick<RawTransactionOptions, 'slaveId' | 'functionCode' | 'body'>
+): Promise<void> {
+  const frame = rtuFrame(options.slaveId, options.functionCode, options.body)
+  const drainable = stream as ByteStream & { drain?: (cb: (err?: Error | null) => void) => void }
+  return new Promise<void>((resolve, reject) => {
+    const failed = (err: unknown): void =>
+      reject(new Error(`Failed to write request: ${(err as Error)?.message ?? String(err)}`))
+    try {
+      stream.write(frame, (err) => {
+        if (err) return failed(err)
+        if (typeof drainable.drain !== 'function') return resolve()
+        drainable.drain((drainErr) => (drainErr ? failed(drainErr) : resolve()))
+      })
+    } catch (err) {
+      failed(err)
+    }
+  })
+}
+
 function bufToHex(buf: Buffer | Uint8Array): string {
   return Buffer.from(buf).toString('hex').toUpperCase().replace(/(..)/g, '$1 ').trim()
 }

@@ -43,6 +43,14 @@ export interface ModbusWriteParams {
   values: number | boolean | number[] | boolean[]
 }
 
+export interface ModbusWriteResult {
+  /**
+   * True for an RTU write to slave 0: a broadcast that every device applies and
+   * none answers. It was sent, and no reply was awaited.
+   */
+  broadcast: boolean
+}
+
 export interface ModbusRawLog {
   timestamp: number
   tx?: Uint8Array
@@ -65,7 +73,7 @@ export interface IModbusAPI {
   disconnect: () => Promise<void>
 
   read: (params: ModbusReadParams) => Promise<number[] | boolean[]>
-  write: (params: ModbusWriteParams) => Promise<void>
+  write: (params: ModbusWriteParams) => Promise<ModbusWriteResult>
   scanSerialPorts: () => Promise<{ path: string; manufacturer?: string }[]>
 
   subscribeRawLog: (callback: (log: ModbusRawLog) => void) => () => void

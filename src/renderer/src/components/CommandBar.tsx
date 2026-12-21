@@ -10,6 +10,7 @@ import {
   toWireAddress
 } from '../lib/modbus-format'
 import { Button } from './ui/button'
+import { Checkbox } from './ui/checkbox'
 import { Input } from './ui/input'
 import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group'
 import StepperInput from './StepperInput'
@@ -30,8 +31,13 @@ export interface CommandBarProps {
   setCustomDirection: (v: 'read' | 'write') => void
   /** Number of grid cells edited and not yet written. */
   editedCount: number
-  /** RTU mode with slave ID 0: reads are refused (broadcast gets no reply). */
+  /**
+   * RTU mode with slave ID 0: reads are refused (broadcast gets no reply), and
+   * a write is a broadcast that needs `broadcastConfirmed`.
+   */
   rtuBroadcast: boolean
+  broadcastConfirmed: boolean
+  setBroadcastConfirmed: (v: boolean) => void
   address: string
   setAddress: (v: string) => void
   countParam: string
@@ -73,6 +79,8 @@ const CommandBar: React.FC<CommandBarProps> = ({
   setCustomDirection,
   editedCount,
   rtuBroadcast,
+  broadcastConfirmed,
+  setBroadcastConfirmed,
   address,
   setAddress,
   countParam,
@@ -120,6 +128,8 @@ const CommandBar: React.FC<CommandBarProps> = ({
       ? 'Slave ID 0 is the RTU broadcast address; devices do not reply to reads'
       : null
   const invalid = Boolean(emptyCustomFc || fcError || addrError || countError || slaveError)
+  const broadcastWrite = writeMode && rtuBroadcast
+  const needsConfirm = broadcastWrite && !broadcastConfirmed
   const errors = [
     fcError && `Function: ${fcError}`,
     addrError && `Address: ${addrError}`,
@@ -138,7 +148,7 @@ const CommandBar: React.FC<CommandBarProps> = ({
       : null
   if (autoPause && invalid) errors.unshift(autoPause)
   const submitOnEnter = (e: React.KeyboardEvent): void => {
-    if (e.key === 'Enter' && !invalid) onMainAction()
+    if (e.key === 'Enter' && !invalid && !needsConfirm) onMainAction()
   }
 
   return (
@@ -293,9 +303,13 @@ const CommandBar: React.FC<CommandBarProps> = ({
           </div>
           <Button
             onClick={onMainAction}
-            disabled={!connected || sending || invalid}
+            disabled={!connected || sending || invalid || needsConfirm}
             title={
-              invalid ? (fcError ?? addrError ?? countError ?? slaveError ?? undefined) : undefined
+              invalid
+                ? (fcError ?? addrError ?? countError ?? slaveError ?? undefined)
+                : needsConfirm
+                  ? 'Tick "Confirm broadcast" first: slave ID 0 reaches every device on the bus'
+                  : undefined
             }
             className="h-9 flex-1 border-0 bg-action font-semibold text-action-foreground hover:bg-action/90"
           >
@@ -308,9 +322,11 @@ const CommandBar: React.FC<CommandBarProps> = ({
               ? 'Queued…'
               : sending
                 ? 'Wait…'
-                : writeMode
-                  ? 'Exec · Write'
-                  : 'Exec · Read'}
+                : broadcastWrite
+                  ? 'Exec · Broadcast'
+                  : writeMode
+                    ? 'Exec · Write'
+                    : 'Exec · Read'}
           </Button>
         </div>
       </div>
@@ -337,11 +353,13 @@ const CommandBar: React.FC<CommandBarProps> = ({
             errors.join(' · ')
           ) : (
             <>
-              {connected
-                ? autoRead
-                  ? (autoPause ?? `Auto-read every ${autoReadInterval} ms`)
-                  : 'Ready to execute'
-                : 'Connect to execute · Edit values offline'}
+              {broadcastWrite
+                ? 'Broadcast write: slave ID 0 reaches every device on the RTU bus and none replies'
+                : connected
+                  ? autoRead
+                    ? (autoPause ?? `Auto-read every ${autoReadInterval} ms`)
+                    : 'Ready to execute'
+                  : 'Connect to execute · Edit values offline'}
               <span className="ml-3">
                 Base {addrBase} · Wire address {Number.isNaN(wireAddr) ? '—' : wireAddr}
               </span>
@@ -353,6 +371,17 @@ const CommandBar: React.FC<CommandBarProps> = ({
             </>
           )}
         </div>
+        {broadcastWrite && (
+          <Label className="flex h-7 shrink-0 cursor-pointer items-center gap-1.5 text-[11px] leading-normal font-semibold">
+            {/* onCheckedChange yields boolean | 'indeterminate'; coerce. */}
+            <Checkbox
+              checked={broadcastConfirmed}
+              onCheckedChange={(v) => setBroadcastConfirmed(Boolean(v))}
+              className="size-3.5"
+            />
+            Confirm broadcast
+          </Label>
+        )}
       </div>
     </section>
   )
