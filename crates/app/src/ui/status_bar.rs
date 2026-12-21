@@ -1,0 +1,3 @@
+//! Status bar.
+//!
+//! Placeholder; implemented in Phase 4.

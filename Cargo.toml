@@ -1,0 +1,15 @@
+[workspace]
+members = ["crates/modbus-core", "crates/app"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["ModbusX maintainers"]
+repository = "https://github.com/LAMSTREAM/ModbusX"
+publish = false
+
+[profile.release]
+# Phase 0 measured with `debug = 1`; the product ships without debug info.
+debug = false
