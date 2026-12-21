@@ -62,8 +62,10 @@ export interface CommandBarProps {
 const JOIN_LEFT = 'rounded-r-none border-r-0'
 const JOIN_RIGHT = 'rounded-l-none'
 
+// 13px like the Std/Custom and DEC/HEX buttons beside it: CONTROL_QUIET's
+// md:text-[13px] outranks their text-[11px], so 13px is what those render.
 const DIRECTION_ITEM = cn(
-  'h-9 px-2 text-[11px] font-semibold text-muted-foreground',
+  'h-9 px-2 text-[13px] font-semibold text-muted-foreground',
   'data-[state=on]:bg-action/12 data-[state=on]:text-action',
   'dark:data-[state=on]:bg-action/22'
 )
