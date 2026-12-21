@@ -72,7 +72,9 @@ jobs:
             arch: x86_64
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            formats: deb,appimage
+            # AppImage deferred: cargo-packager 0.11.8 writes AppRun as 0744 and the
+            # current appimagetool refuses anything below 0755.
+            formats: deb
 
     env:
       T: ${{ matrix.target }}
@@ -105,12 +107,11 @@ jobs:
         run: cargo build --release --target "$T"
 
       # Same --target as the build, so the packager picks up that binary.
+      # --out-dir must be absolute: cargo-packager resolves a relative one
+      # against the package directory (crates/app), not the workspace root.
       - name: Package
         shell: bash
-        env:
-          # ubuntu-latest has no FUSE; let linuxdeploy/appimagetool self-extract.
-          APPIMAGE_EXTRACT_AND_RUN: 1
-        run: cargo packager --release --target "$T" -f "${{ matrix.formats }}" --out-dir "dist/$T"
+        run: cargo packager --release --target "$T" -f "${{ matrix.formats }}" --out-dir "$GITHUB_WORKSPACE/dist/$T"
 
       - name: Set up MSVC developer environment
         if: runner.os == 'Windows'
@@ -145,7 +146,6 @@ jobs:
         run: |
           set -euo pipefail
           file "target/$T/release/modbusx-rs" | tee /dev/stderr | grep -q 'x86-64'
-          ls dist/"$T"/*.AppImage
           deb=$(ls dist/"$T"/*.deb)
           maintainer=$(dpkg-deb -f "$deb" Maintainer)
           echo "Maintainer: $maintainer"
