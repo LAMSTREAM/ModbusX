@@ -2,7 +2,7 @@ import { ConnectionSettings } from '../../../modbus/modbus'
 
 // --- Constants ---
 export const STORAGE_KEY = 'modbus_debugger_config'
-export const MAX_LOG_ENTRIES = 100
+export const MAX_LOG_ENTRIES = 1000
 export const DEFAULT_AUTO_READ_INTERVAL = 1000
 
 export const BAUD_RATES = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200]
@@ -23,8 +23,11 @@ export const DEFAULT_SETTINGS: ConnectionSettings = {
 // --- Types ---
 export interface LogItem {
   id: number
+  /** HH:MM:SS.mmm */
   time: string
   dir: 'TX' | 'RX' | 'SYS'
+  /** `error` marks a failure; it is shown in the destructive tone. */
+  level: 'info' | 'error'
   msg: string
   detail?: string
 }

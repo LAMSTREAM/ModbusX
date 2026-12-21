@@ -74,6 +74,23 @@ const addressTable = (fc: number): string => {
 // Re-declaring a structurally different shape here made the two augmentations
 // disagree (TS2717) and collapsed `subscribeRawLog` to `never` at its call site.
 
+/** Log ids must be unique even for rows added in the same millisecond. */
+let nextLogId = 1
+
+const pad = (n: number, width = 2): string => String(n).padStart(width, '0')
+/** HH:MM:SS.mmm: raw frames at fast polling are milliseconds apart. */
+const clockTime = (at: number): string => {
+  const d = new Date(at)
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`
+}
+
+interface LogExtra {
+  detail?: string
+  level?: LogItem['level']
+  /** Event time in ms; defaults to now. */
+  at?: number
+}
+
 const RTU_BROADCAST_READ = 'Slave ID 0 is the RTU broadcast address; devices do not reply to reads'
 
 // --- Main Component ---
@@ -216,9 +233,16 @@ const ModbusDebugger: React.FC = () => {
   ])
 
   // --- Optimized Logging ---
-  const addLog = useCallback((dir: 'TX' | 'RX' | 'SYS', msg: string, detail?: string) => {
+  const addLog = useCallback((dir: LogItem['dir'], msg: string, extra: LogExtra = {}) => {
     setLogs((prev) => {
-      const newLog = { id: Date.now(), time: new Date().toLocaleTimeString(), dir, msg, detail }
+      const newLog: LogItem = {
+        id: nextLogId++,
+        time: clockTime(extra.at ?? Date.now()),
+        dir,
+        level: extra.level ?? 'info',
+        msg,
+        detail: extra.detail
+      }
       if (prev.length >= MAX_LOG_ENTRIES) {
         return [...prev.slice(1), newLog]
       }
@@ -244,25 +268,38 @@ const ModbusDebugger: React.FC = () => {
 
   // Subscribe to raw logs - Robust Logic
   useEffect(() => {
-    if (!window.modbusAPI) return addLog('SYS', 'Fatal: modbusAPI missing')
+    if (!window.modbusAPI) return addLog('SYS', 'Fatal: modbusAPI missing', { level: 'error' })
 
     // Subscribe using the new API that returns an unsubscribe function
     const unsubscribe = window.modbusAPI.subscribeRawLog((log: ModbusRawLog) => {
       // Direct ref check to skip filtering overhead if disabled
       if (!showRawLogRef.current) return
 
-      const ts = new Date(log.timestamp).toLocaleTimeString()
-      if (log.tx) addLog('TX', `[${ts}] ${buf2hex(log.tx)}`)
-      if (log.rx) addLog('RX', `[${ts}] ${buf2hex(log.rx)}`)
+      // The row time is when main saw the frame, not when it reached the UI.
+      if (log.tx) addLog('TX', buf2hex(log.tx), { at: log.timestamp })
+      if (log.rx) addLog('RX', buf2hex(log.rx), { at: log.timestamp })
     })
 
     return unsubscribe
   }, [addLog])
 
-  // Auto-scroll logs
+  // Follow new rows only while the list is scrolled to the bottom, so reading
+  // older rows is not interrupted by every poll.
+  const logAtBottomRef = useRef(true)
+  // Where the follow effect last put the list. Its own scroll event can arrive
+  // after more rows were added, when the list no longer looks "at the bottom";
+  // that event must not be read as the user scrolling away.
+  const logFollowTopRef = useRef(-1)
+  const handleLogScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget
+    if (el.scrollTop === logFollowTopRef.current) return
+    logAtBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 4
+  }, [])
   useEffect(() => {
-    if (showLogs && logListRef.current) {
-      logListRef.current.scrollTop = logListRef.current.scrollHeight
+    const el = logListRef.current
+    if (showLogs && el && logAtBottomRef.current) {
+      el.scrollTop = el.scrollHeight
+      logFollowTopRef.current = el.scrollTop
     }
   }, [logs, showLogs])
 
@@ -400,7 +437,7 @@ const ModbusDebugger: React.FC = () => {
     } catch (e: unknown) {
       setPortsScanned(true)
       setOperationError(`Serial port scan: ${errMsg(e)}`)
-      addLog('SYS', 'Scan Error', errMsg(e))
+      addLog('SYS', 'Scan Error', { detail: errMsg(e), level: 'error' })
     }
     // Depends on `settings.serialPort` alone, not the whole settings object:
     // the port is read only to decide whether to seed a default, and widening
@@ -438,7 +475,7 @@ const ModbusDebugger: React.FC = () => {
     } catch (e: unknown) {
       setConnected(false)
       setConnError(errMsg(e))
-      addLog('SYS', 'Connection Error', errMsg(e))
+      addLog('SYS', 'Connection Error', { detail: errMsg(e), level: 'error' })
     } finally {
       busyRef.current = false
       setSending(false)
@@ -495,7 +532,7 @@ const ModbusDebugger: React.FC = () => {
       setOperationError(null)
     } catch (e: unknown) {
       setOperationError(`Read failed: ${errMsg(e)}`)
-      addLog('SYS', 'Read Error', errMsg(e))
+      addLog('SYS', 'Read Error', { detail: errMsg(e), level: 'error' })
     } finally {
       busyRef.current = false
       if (!silent) setSending(false)
@@ -610,14 +647,17 @@ const ModbusDebugger: React.FC = () => {
             })
           } catch (e: unknown) {
             setOperationError(`Write succeeded; read-back failed: ${errMsg(e)}`)
-            addLog('SYS', 'Write succeeded; read-back failed', errMsg(e))
+            addLog('SYS', 'Write succeeded; read-back failed', {
+              detail: errMsg(e),
+              level: 'error'
+            })
           }
         }
       }
       await minDelay(execute())
     } catch (e: unknown) {
       setOperationError(`Write failed: ${errMsg(e)}`)
-      addLog('SYS', 'Write Error', errMsg(e))
+      addLog('SYS', 'Write Error', { detail: errMsg(e), level: 'error' })
     } finally {
       busyRef.current = false
       setSending(false)
@@ -628,7 +668,7 @@ const ModbusDebugger: React.FC = () => {
     if (!connected || busyRef.current) return
     if (isWrite && writeRangeError) {
       setOperationError(`Write failed: ${writeRangeError}`)
-      addLog('SYS', 'Write Error', writeRangeError)
+      addLog('SYS', 'Write Error', { detail: writeRangeError, level: 'error' })
       return
     }
     if (isWrite) handleWrite()
@@ -804,6 +844,7 @@ const ModbusDebugger: React.FC = () => {
           setShowRawLog={setShowRawLog}
           onClear={() => setLogs([])}
           listRef={logListRef}
+          onListScroll={handleLogScroll}
         />
       </div>
     </div>

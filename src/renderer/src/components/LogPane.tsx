@@ -22,6 +22,15 @@ export interface LogPaneProps {
    * is the silent loss of log auto-scroll. A named prop is type-checked.
    */
   listRef: React.RefObject<HTMLDivElement | null>
+  /** Lets ModbusDebugger tell whether the list is scrolled to the bottom. */
+  onListScroll: (e: React.UIEvent<HTMLDivElement>) => void
+}
+
+const DIRS: LogItem['dir'][] = ['SYS', 'TX', 'RX']
+const DIR_TONE: Record<LogItem['dir'], string> = {
+  SYS: 'text-foreground',
+  TX: 'text-tx',
+  RX: 'text-rx'
 }
 
 const LogPane: React.FC<LogPaneProps> = ({
@@ -31,7 +40,8 @@ const LogPane: React.FC<LogPaneProps> = ({
   showRawLog,
   setShowRawLog,
   onClear,
-  listRef
+  listRef,
+  onListScroll
 }) => {
   // Direction filter. Empty set = show everything, which is also what the
   // "All" chip resets to.
@@ -55,7 +65,9 @@ const LogPane: React.FC<LogPaneProps> = ({
   const copyAll = async (): Promise<void> => {
     // Copies what is on screen, not the whole buffer — if a filter is active
     // the visible rows are what the user means by "the log".
-    const text = visible.map((l) => `${l.time}\t${l.dir}\t${l.msg}`).join('\n')
+    const text = visible
+      .map((l) => `${l.time}\t${l.dir}\t${l.msg}${l.detail ? `\t${l.detail}` : ''}`)
+      .join('\n')
     try {
       await navigator.clipboard.writeText(text)
       setCopied(true)
@@ -64,13 +76,6 @@ const LogPane: React.FC<LogPaneProps> = ({
       // Clipboard can be denied; failing silently is better than a dialog in
       // a debug tool.
     }
-  }
-
-  const DIRS: LogItem['dir'][] = ['SYS', 'TX', 'RX']
-  const DIR_TONE: Record<string, string> = {
-    SYS: 'text-destructive',
-    TX: 'text-tx',
-    RX: 'text-rx'
   }
 
   return (
@@ -197,8 +202,11 @@ const LogPane: React.FC<LogPaneProps> = ({
       <div
         id={listId}
         ref={listRef}
+        onScroll={onListScroll}
         hidden={!showLogs}
-        className="min-h-0 flex-1 overflow-y-auto px-3 py-2 font-mono text-xs leading-normal"
+        // No scroll anchoring: when the capped list drops its oldest rows the
+        // browser would otherwise move scrollTop under a reader scrolled up.
+        className="min-h-0 flex-1 overflow-y-auto px-3 py-2 font-mono text-xs leading-normal [overflow-anchor:none]"
       >
         {visible.length === 0 && logs.length > 0 && (
           <div className="py-2 text-faint">All {logs.length} entries hidden by the filter.</div>
@@ -209,14 +217,25 @@ const LogPane: React.FC<LogPaneProps> = ({
             <span
               className={cn(
                 'min-w-6 font-bold',
-                l.dir === 'TX' ? 'text-tx' : l.dir === 'RX' ? 'text-rx' : 'text-destructive'
+                l.level === 'error' ? 'text-destructive' : DIR_TONE[l.dir]
               )}
             >
               {l.dir}
             </span>
-            <span className="min-w-0 break-words text-muted-foreground">
+            <span
+              className={cn(
+                'min-w-0 break-words',
+                l.level === 'error' ? 'text-destructive' : 'text-muted-foreground'
+              )}
+            >
               {l.msg}
-              {l.detail && <span className="ml-2 text-faint">{l.detail}</span>}
+              {l.detail && (
+                <span
+                  className={cn('ml-2', l.level === 'error' ? 'text-destructive/80' : 'text-faint')}
+                >
+                  {l.detail}
+                </span>
+              )}
             </span>
           </div>
         ))}
