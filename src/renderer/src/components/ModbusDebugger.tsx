@@ -775,10 +775,13 @@ const ModbusDebugger: React.FC = () => {
         if (uncertainRun) {
           // Not a plain failure: the devices may have applied it. The edits
           // stay pending so the operator decides whether to broadcast again.
+          // The guidance comes first and the technical reason last: the status
+          // strip is one line and truncates, so its visible part must carry it.
           const msg =
-            `Broadcast to ${uncertainRun.label} may have been sent and reached the devices: ${uncertainRun.reason}. ` +
-            'Its edits stay pending; Exec again only if you mean to broadcast them a second time' +
-            (doneRuns.length ? ` (sent ${doneRuns.join(', ')} first)` : '')
+            `Broadcast to ${uncertainRun.label} may have reached the devices. ` +
+            'Its edits stay pending; Exec again only to broadcast them a second time' +
+            (doneRuns.length ? ` (sent ${doneRuns.join(', ')} first)` : '') +
+            `. Reason: ${uncertainRun.reason}`
           setOperationError(msg)
           addLog('SYS', 'Broadcast may have been sent', { detail: msg, level: 'error' })
           return

@@ -147,6 +147,18 @@ const CommandBar: React.FC<CommandBarProps> = ({
           : null
       : null
   if (autoPause && invalid) errors.unshift(autoPause)
+  // What the status strip shows when nothing is wrong, most important first.
+  const statusParts = [
+    broadcastWrite
+      ? 'Broadcast write: slave ID 0 reaches every device on the RTU bus and none replies'
+      : connected
+        ? autoRead
+          ? (autoPause ?? `Auto-read every ${autoReadInterval} ms`)
+          : 'Ready to execute'
+        : 'Connect to execute · Edit values offline',
+    `Base ${addrBase} · Wire address ${Number.isNaN(wireAddr) ? '—' : wireAddr}`,
+    editedCount > 0 && `${editedCount} edited ${editedCount === 1 ? 'cell' : 'cells'} pending`
+  ].filter((part): part is string => Boolean(part))
   const submitOnEnter = (e: React.KeyboardEvent): void => {
     if (e.key === 'Enter' && !invalid && !needsConfirm) onMainAction()
   }
@@ -344,38 +356,29 @@ const CommandBar: React.FC<CommandBarProps> = ({
         {errors.length > 0 && (
           <AlertCircle size={13} className="mt-1.5 shrink-0" aria-hidden="true" />
         )}
+        {/* One line, never a scroller: a second line in a 27px box was only
+            reachable by scrolling it. A message that does not fit is cut with an
+            ellipsis and the title holds all of it, one part per line; the full
+            text also stays in the DOM, so the live region announces all of it. */}
         <div
           id="request-status"
           role="status"
           aria-live="polite"
           aria-atomic="true"
           tabIndex={0}
-          className="h-full min-w-0 flex-1 overflow-y-auto py-1 text-[11px] leading-[18px] break-words focus-visible:outline-2 focus-visible:outline-ring"
+          title={(errors.length > 0 ? errors : statusParts).join('\n')}
+          className="min-w-0 flex-1 truncate py-1 text-[11px] leading-[18px] focus-visible:outline-2 focus-visible:outline-ring"
         >
-          {errors.length > 0 ? (
-            errors.join(' · ')
-          ) : (
-            <>
-              {broadcastWrite
-                ? 'Broadcast write: slave ID 0 reaches every device on the RTU bus and none replies'
-                : connected
-                  ? autoRead
-                    ? (autoPause ?? `Auto-read every ${autoReadInterval} ms`)
-                    : 'Ready to execute'
-                  : 'Connect to execute · Edit values offline'}
-              <span className="ml-3">
-                Base {addrBase} · Wire address {Number.isNaN(wireAddr) ? '—' : wireAddr}
-              </span>
-              {editedCount > 0 && (
-                <span className="ml-3">
-                  {editedCount} edited {editedCount === 1 ? 'cell' : 'cells'} pending
+          {errors.length > 0
+            ? errors.join(' · ')
+            : statusParts.map((part, i) => (
+                <span key={i} className={cn(i > 0 && 'ml-3')}>
+                  {part}
                 </span>
-              )}
-            </>
-          )}
+              ))}
         </div>
         {broadcastWrite && (
-          <Label className="flex h-7 shrink-0 cursor-pointer items-center gap-1.5 text-[11px] leading-normal font-semibold">
+          <Label className="flex h-full shrink-0 cursor-pointer items-center gap-1.5 text-[11px] leading-normal font-semibold">
             {/* onCheckedChange yields boolean | 'indeterminate'; coerce. */}
             <Checkbox
               checked={broadcastConfirmed}
