@@ -8,7 +8,7 @@ import { ConnectionSettings, ModbusReadParams, ModbusWriteParams } from './modbu
 const logger = new ModbusLogger()
 const client = new ModbusClient(logger)
 
-ipcMain.handle('modbus-connect', async (event, options: ConnectionSettings) => {
+ipcMain.handle('modbus-connect', async (_event, options: ConnectionSettings) => {
   await client.connect(options)
   return true
 })
@@ -21,11 +21,11 @@ ipcMain.handle('modbus-disconnect', async () => {
   return true
 })
 
-ipcMain.handle('modbus-read', async (event, params: ModbusReadParams) => {
+ipcMain.handle('modbus-read', async (_event, params: ModbusReadParams) => {
   return await client.read(params)
 })
 
-ipcMain.handle('modbus-write', async (event, params: ModbusWriteParams) => {
+ipcMain.handle('modbus-write', async (_event, params: ModbusWriteParams) => {
   return await client.write(params)
 })
 

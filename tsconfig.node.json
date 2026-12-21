@@ -4,8 +4,8 @@
   "compilerOptions": {
     "composite": true,
     "types": ["electron-vite/node"],
-    "noUnusedLocals": false,
-    "noUnusedParameters": false,
-    "noImplicitReturns": false
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noImplicitReturns": true
   }
 }

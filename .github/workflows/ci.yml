@@ -12,15 +12,15 @@ jobs:
 
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install pnpm
-        uses: pnpm/action-setup@v6.1.1
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           run_install: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7.2.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: '.node-version'
           cache: 'pnpm'
@@ -42,3 +42,49 @@ jobs:
       # A real gate: the tree is lint-clean, so any new finding fails the job.
       - name: Lint
         run: pnpm run lint
+
+  package-windows:
+    name: Package (Windows, unpacked)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: '.node-version'
+          cache: 'pnpm'
+
+      - name: Use upstream Electron mirrors
+        shell: bash
+        run: |
+          sed -i.bak '/electron_mirror/d;/electron_builder_binaries_mirror/d' .npmrc
+
+      - name: Install Dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Runs electron-builder --dir: catches packaging breakage (files list,
+      # native modules) that the typecheck/build job cannot see.
+      - name: Package (unpacked)
+        run: pnpm build:unpack
+
+      - name: Check packaged output
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'dist/win-unpacked/resources/app.asar')) {
+            Write-Error 'dist/win-unpacked/resources/app.asar is missing'
+            exit 1
+          }
+          $native = Get-ChildItem -Path 'dist/win-unpacked/resources/app.asar.unpacked' -Recurse -Filter '*.node' -ErrorAction SilentlyContinue
+          if (-not $native) {
+            Write-Error 'No native *.node module found under app.asar.unpacked'
+            exit 1
+          }
+          $native | ForEach-Object { Write-Output $_.FullName }
