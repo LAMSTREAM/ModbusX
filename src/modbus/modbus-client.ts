@@ -13,6 +13,26 @@ const STANDARD_READ_CODES = [0x01, 0x02, 0x03, 0x04]
 const STANDARD_WRITE_CODES = [0x05, 0x06, 0x0f, 0x10]
 /** Codes that change device state; a read must never put them on the wire. */
 const WRITE_ONLY_CODES = [0x05, 0x06, 0x0f, 0x10, 0x16, 0x17]
+/**
+ * Public codes whose request PDU differs from the generic custom layouts, so
+ * sending them as custom codes would misframe the request (0x08 would turn the
+ * address into a diagnostics sub-function; 0x16/0x17 would write the wrong
+ * value or register). Refused in both directions before any frame is built.
+ * The renderer repeats this list (`lib/modbus-format.ts`).
+ */
+const OWN_LAYOUT_CODES: Record<number, string> = {
+  0x07: 'Read Exception Status',
+  0x08: 'Diagnostics',
+  0x0b: 'Get Comm Event Counter',
+  0x0c: 'Get Comm Event Log',
+  0x11: 'Report Server ID',
+  0x14: 'Read File Record',
+  0x15: 'Write File Record',
+  0x16: 'Mask Write Register',
+  0x17: 'Read/Write Multiple Registers',
+  0x18: 'Read FIFO Queue',
+  0x2b: 'Encapsulated Interface Transport'
+}
 const CLOSE_GRACE_MS = 2000
 const DEFAULT_TIMEOUT_MS = 1000
 /**
@@ -452,6 +472,12 @@ const isInt = (v: unknown, min: number, max: number): v is number =>
 
 function validateFunctionCode(fc: unknown): asserts fc is number {
   if (!isInt(fc, 1, 0x7f)) throw new Error(`Invalid function code: ${fc} (expected 1-127)`)
+  const own = OWN_LAYOUT_CODES[fc]
+  if (own) {
+    throw new Error(
+      `Function code ${fcHex(fc)} (${own}) has its own request layout and is not supported`
+    )
+  }
 }
 
 function validateAddress(address: unknown): asserts address is number {

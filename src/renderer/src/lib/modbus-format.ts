@@ -109,9 +109,36 @@ export const fcHex = (fc: number): string => `0x${fc.toString(16).toUpperCase().
 /** Codes that change device state; a read must never send them. */
 const READ_REFUSED_CODES = [5, 6, 15, 16, 22, 23]
 
-/** A code used against its direction: a write code for a read, or 1-4 for a write. */
+/**
+ * Public codes whose request PDU is not the generic custom layout (read:
+ * `[address][count]`; write: `[address][count][byteCount][words]`). Sent as a
+ * custom code they would be misframed: 0x08 would take the address as a
+ * diagnostics sub-function (0x0001 restarts the device, 0x0004 silences it),
+ * 0x16/0x17 would write the wrong value or register. Refused in both
+ * directions; main repeats this list (`modbus-client.ts`).
+ */
+const OWN_LAYOUT_CODES: Record<number, string> = {
+  0x07: 'Read Exception Status',
+  0x08: 'Diagnostics',
+  0x0b: 'Get Comm Event Counter',
+  0x0c: 'Get Comm Event Log',
+  0x11: 'Report Server ID',
+  0x14: 'Read File Record',
+  0x15: 'Write File Record',
+  0x16: 'Mask Write Register',
+  0x17: 'Read/Write Multiple Registers',
+  0x18: 'Read FIFO Queue',
+  0x2b: 'Encapsulated Interface Transport'
+}
+
+/**
+ * A code used against its direction (a write code for a read, or 1-4 for a
+ * write), or a public code this app cannot frame.
+ */
 export const getDirectionError = (fc: number, write: boolean): string | null => {
   if (!Number.isInteger(fc)) return null
+  const own = OWN_LAYOUT_CODES[fc]
+  if (own) return `${fcHex(fc)} (${own}) has its own request layout and is not supported`
   if (!write && READ_REFUSED_CODES.includes(fc)) return `${fcHex(fc)} is a write function code`
   if (write && fc >= 1 && fc <= 4) return `${fcHex(fc)} is a read function code`
   return null

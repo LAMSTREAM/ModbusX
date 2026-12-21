@@ -21,7 +21,9 @@ export interface ConnectionSettings {
 export interface ModbusReadParams {
   /**
    * 1-127. The standard read codes 0x01-0x04 use modbus-serial; any other code
-   * is read as a custom FC. Write codes (0x05, 0x06, 0x0F, 0x10, 0x16, 0x17) are refused.
+   * is read as a custom FC. Write codes (0x05, 0x06, 0x0F, 0x10) and the public
+   * codes with their own request layout (0x07, 0x08, 0x0B, 0x0C, 0x11, 0x14-0x18,
+   * 0x2B) are refused.
    */
   functionCode: number
   address: number
@@ -33,7 +35,8 @@ export type ModbusReadResult = number[] | boolean[]
 export interface ModbusWriteParams {
   /**
    * 1-127. The standard write codes are 0x05, 0x06, 0x0F and 0x10; any other
-   * code except the read codes 0x01-0x04 is written as a custom FC.
+   * code except the read codes 0x01-0x04 and the codes with their own request
+   * layout (see ModbusReadParams) is written as a custom FC.
    */
   functionCode: number
   address: number
