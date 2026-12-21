@@ -53,7 +53,7 @@ const DataMonitor: React.FC<DataMonitorProps> = ({
           </span>
           {writeMode && (
             <p className="text-[11px] text-muted-foreground">
-              Edit values, then Exec to write. New addresses start at 0.
+              Edit values, then Exec to write. Only edited cells are written.
             </p>
           )}
         </div>

@@ -52,19 +52,40 @@ export const buf2hex = (input: unknown) => {
     .join(' ')
 }
 
+/**
+ * Function code text: `0x` plus one or two hex digits, or up to three decimal
+ * digits. Anything else is NaN, so "6A" is refused instead of being read as 6
+ * (a write code) by a lenient parseInt.
+ */
 export const parseFC = (input: string): number => {
   const s = String(input).trim()
-  if (s.toLowerCase().startsWith('0x')) return parseInt(s, 16)
-  return parseInt(s, 10)
+  if (/^0x[0-9a-f]{1,2}$/i.test(s)) return parseInt(s.slice(2), 16)
+  if (/^\d{1,3}$/.test(s)) return parseInt(s, 10)
+  return NaN
+}
+
+export const fcHex = (fc: number): string => `0x${fc.toString(16).toUpperCase().padStart(2, '0')}`
+
+/** Codes that change device state; a read must never send them. */
+const READ_REFUSED_CODES = [5, 6, 15, 16, 22, 23]
+
+/** A code used against its direction: a write code for a read, or 1-4 for a write. */
+export const getDirectionError = (fc: number, write: boolean): string | null => {
+  if (!Number.isInteger(fc)) return null
+  if (!write && READ_REFUSED_CODES.includes(fc)) return `${fcHex(fc)} is a write function code`
+  if (write && fc >= 1 && fc <= 4) return `${fcHex(fc)} is a read function code`
+  return null
 }
 
 /** Validate a single read, including custom register responses. */
 export const getReadRangeError = (fc: number, address: number, count: number): string | null => {
   if (!Number.isInteger(fc) || fc < 1 || fc > 0x7f) return 'Invalid function code (1–127)'
+  const directionError = getDirectionError(fc, false)
+  if (directionError) return directionError
   if (!Number.isInteger(address) || address < 0 || address > 0xffff)
     return 'Read address must be between 0 and 0xFFFF'
   if (!Number.isInteger(count) || count < 1) return 'Count must be a positive integer'
-  const maxCount = fc === 5 || fc === 6 ? 1 : fc <= 2 ? 2000 : fc <= 4 ? 125 : 127
+  const maxCount = fc <= 2 ? 2000 : fc <= 4 ? 125 : 127
   if (count > maxCount) return `Max ${maxCount} per read`
   if (address + count > 0x10000) return 'Read range extends beyond 0xFFFF'
   return null
@@ -73,6 +94,8 @@ export const getReadRangeError = (fc: number, address: number, count: number): s
 /** Validate before sending a write. */
 export const getWriteRangeError = (fc: number, address: number, count: number): string | null => {
   if (!Number.isInteger(fc) || fc < 1 || fc > 0x7f) return 'Invalid function code (1–127)'
+  const directionError = getDirectionError(fc, true)
+  if (directionError) return directionError
   if (!Number.isInteger(address) || address < 0 || address > 0xffff)
     return 'Write address must be between 0 and 0xFFFF'
   if (!Number.isInteger(count) || count < 1) return 'Count must be a positive integer'

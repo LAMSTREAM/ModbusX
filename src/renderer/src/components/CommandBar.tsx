@@ -1,9 +1,16 @@
 import React from 'react'
 import { AlertCircle, ArrowRight, LoaderCircle, Play, Square } from 'lucide-react'
 import { FUNCTION_CODES, type AddressFormat } from '../lib/modbus-config'
-import { getReadRangeError, getWriteRangeError, parseFC, toWireAddress } from '../lib/modbus-format'
+import {
+  getDirectionError,
+  getReadRangeError,
+  getWriteRangeError,
+  parseFC,
+  toWireAddress
+} from '../lib/modbus-format'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
+import { ToggleGroup, ToggleGroupItem } from './ui/toggle-group'
 import StepperInput from './StepperInput'
 import { Label } from './ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
@@ -17,6 +24,11 @@ export interface CommandBarProps {
   setStandardFc: (v: string) => void
   customFcValue: string
   setCustomFcValue: (v: string) => void
+  /** Custom-mode direction; session-only, never persisted. */
+  customDirection: 'read' | 'write'
+  setCustomDirection: (v: 'read' | 'write') => void
+  /** Number of grid cells edited and not yet written. */
+  editedCount: number
   address: string
   setAddress: (v: string) => void
   countParam: string
@@ -39,6 +51,12 @@ export interface CommandBarProps {
 const JOIN_LEFT = 'rounded-r-none border-r-0'
 const JOIN_RIGHT = 'rounded-l-none'
 
+const DIRECTION_ITEM = cn(
+  'h-9 px-2 text-[11px] font-semibold text-muted-foreground',
+  'data-[state=on]:bg-action/12 data-[state=on]:text-action',
+  'dark:data-[state=on]:bg-action/22'
+)
+
 const CommandBar: React.FC<CommandBarProps> = ({
   customFcMode,
   setCustomFcMode,
@@ -46,6 +64,9 @@ const CommandBar: React.FC<CommandBarProps> = ({
   setStandardFc,
   customFcValue,
   setCustomFcValue,
+  customDirection,
+  setCustomDirection,
+  editedCount,
   address,
   setAddress,
   countParam,
@@ -77,10 +98,14 @@ const CommandBar: React.FC<CommandBarProps> = ({
 
   const fc = parseFC(effectiveFc)
   const emptyCustomFc = customFcMode && customFcValue.trim() === ''
-  const fcError =
-    !emptyCustomFc && (!Number.isInteger(fc) || fc < 1 || fc > 0x7f)
-      ? 'Use a function code from 1 to 127'
-      : null
+  // Text, range and direction problems with the code all show under Function.
+  const fcError = emptyCustomFc
+    ? null
+    : Number.isNaN(fc)
+      ? `"${customFcValue.trim()}" is not a number; use 0x6A for hex`
+      : !Number.isInteger(fc) || fc < 1 || fc > 0x7f
+        ? 'Use a function code from 1 to 127'
+        : getDirectionError(fc, writeMode)
   const rangeError = (isRead ? getReadRangeError : getWriteRangeError)(fc, wireAddr, count)
   const countError = emptyCustomFc || fcError || addrError ? null : rangeError
   const invalid = Boolean(emptyCustomFc || fcError || addrError || countError)
@@ -111,7 +136,7 @@ const CommandBar: React.FC<CommandBarProps> = ({
                 value={customFcValue}
                 onChange={(e) => setCustomFcValue(e.target.value)}
                 onKeyDown={submitOnEnter}
-                placeholder="FC (e.g. 0x06)"
+                placeholder="FC (e.g. 0x6A)"
               />
             ) : (
               <Select value={standardFc} onValueChange={setStandardFc}>
@@ -147,6 +172,25 @@ const CommandBar: React.FC<CommandBarProps> = ({
             >
               {customFcMode ? 'Custom' : 'Std'}
             </Button>
+            {customFcMode && (
+              <ToggleGroup
+                type="single"
+                variant="outline"
+                aria-label="Custom function direction"
+                value={customDirection}
+                // Radix emits '' when the active item is re-clicked; keep the
+                // current direction instead of unsetting it.
+                onValueChange={(v) => v && setCustomDirection(v as 'read' | 'write')}
+                className="ml-2 shrink-0"
+              >
+                <ToggleGroupItem value="read" className={DIRECTION_ITEM}>
+                  Read
+                </ToggleGroupItem>
+                <ToggleGroupItem value="write" className={DIRECTION_ITEM}>
+                  Write
+                </ToggleGroupItem>
+              </ToggleGroup>
+            )}
           </div>
         </div>
         <div className="min-w-0">
@@ -212,7 +256,7 @@ const CommandBar: React.FC<CommandBarProps> = ({
               <Button
                 onClick={() => setAutoRead(!autoRead)}
                 disabled={!connected || ((writeMode || invalid) && !autoRead)}
-                title={writeMode ? 'Auto-read pauses while edits are pending' : undefined}
+                title={writeMode ? 'Auto-read only runs in the read direction' : undefined}
                 className={cn(
                   'h-9 w-full border-0 font-semibold',
                   autoRead
@@ -236,7 +280,7 @@ const CommandBar: React.FC<CommandBarProps> = ({
             ) : (
               <ArrowRight size={14} />
             )}
-            {sending ? 'Wait…' : 'Exec'}
+            {sending ? 'Wait…' : writeMode ? 'Exec · Write' : 'Exec · Read'}
           </Button>
         </div>
       </div>
@@ -271,6 +315,11 @@ const CommandBar: React.FC<CommandBarProps> = ({
               <span className="ml-3">
                 Base {addrBase} · Wire address {Number.isNaN(wireAddr) ? '—' : wireAddr}
               </span>
+              {editedCount > 0 && (
+                <span className="ml-3">
+                  {editedCount} edited {editedCount === 1 ? 'cell' : 'cells'} pending
+                </span>
+              )}
             </>
           )}
         </div>

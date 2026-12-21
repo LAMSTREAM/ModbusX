@@ -77,6 +77,9 @@ const ModbusDebugger: React.FC = () => {
   const [standardFc, setStandardFc] = useState<string>(initialConfig.standardFc || '3')
   const [customFcValue, setCustomFcValue] = useState<string>(initialConfig.customFcValue || '')
   const [customFcMode, setCustomFcMode] = useState(initialConfig.customFcMode)
+  // Explicit direction for custom codes. Session-only and never saved, so a
+  // launch can never come back up in Write.
+  const [customDirection, setCustomDirection] = useState<'read' | 'write'>('read')
   const [address, setAddress] = useState<string>(initialConfig.address)
   const [addrFormat, setAddrFormat] = useState<AddressFormat>(initialConfig.addrFormat)
   const [addrBase, setAddrBase] = useState<number>(initialConfig.addrBase ?? 0)
@@ -104,9 +107,7 @@ const ModbusDebugger: React.FC = () => {
 
   const effectiveFc = customFcMode ? customFcValue : standardFc
   const fcNum = parseFC(effectiveFc)
-  const isWrite = customFcMode
-    ? Boolean(monitorData?.editedAddresses.length)
-    : WRITE_CODES.includes(fcNum)
+  const isWrite = customFcMode ? customDirection === 'write' : WRITE_CODES.includes(fcNum)
   const writeAddress = toWireAddress(address, addrFormat, addrBase)
   const writeCount = Number(countParam)
   const writeRangeError = getWriteRangeError(fcNum, writeAddress, writeCount)
@@ -400,6 +401,10 @@ const ModbusDebugger: React.FC = () => {
           address: addrNum,
           count
         })
+        // A reply with the wrong number of values is not a successful read.
+        if (res.length !== count) {
+          throw new Error(`Device returned ${res.length} values for a request of ${count}`)
+        }
         const numValues = res.map((v) => (typeof v === 'boolean' ? (v ? 1 : 0) : v))
         setSelection(null)
         // Don't replace newer local edits or a newly selected range with a late response.
@@ -428,6 +433,7 @@ const ModbusDebugger: React.FC = () => {
   const handleWrite = async () => {
     if (busyRef.current || !monitorData) return
     busyRef.current = true
+    const snapshot = monitorData
     try {
       const startAddr = toWireAddress(address, addrFormat, addrBase)
       const count = Number(countParam)
@@ -435,13 +441,24 @@ const ModbusDebugger: React.FC = () => {
       const rangeError = getWriteRangeError(fcNum, startAddr, count)
       if (rangeError) throw new Error(rangeError)
 
-      const valuesToWrite: number[] = []
-      for (let i = 0; i < count; i++) {
-        const idx = startAddr + i - monitorData.startAddr
-        if (idx < 0 || idx >= monitorData.values.length)
-          throw new Error('Data missing in monitor range')
-        valuesToWrite.push(monitorData.values[idx])
+      // Only cells the user edited go on the wire. Writing the whole range
+      // would also send unread zeros and stale values to the device.
+      const edited = snapshot.editedAddresses
+        .filter((a) => a >= startAddr && a < startAddr + count)
+        .sort((a, b) => a - b)
+      if (edited.length === 0) throw new Error('No edited cells to write')
+
+      // One request per contiguous run of edited addresses.
+      const runs: number[][] = []
+      for (const a of edited) {
+        const run = runs[runs.length - 1]
+        if (run && a === run[run.length - 1] + 1) run.push(a)
+        else runs.push([a])
       }
+      const runLabel = (run: number[]): string =>
+        run.length === 1
+          ? formatAddress(run[0], addrFormat, addrBase)
+          : `${formatAddress(run[0], addrFormat, addrBase)}–${formatAddress(run[run.length - 1], addrFormat, addrBase)}`
 
       setSending(true)
       const execute = async () => {
@@ -454,22 +471,48 @@ const ModbusDebugger: React.FC = () => {
 
         // Coil codes exchange booleans; register codes exchange 16-bit words.
         const isCoil = COIL_CODES.includes(writeFC)
-        const payload: number[] | boolean[] = isCoil
-          ? valuesToWrite.map((v) => v !== 0)
-          : valuesToWrite
-
         // 0x05 and 0x06 carry a single value; 0x0F and 0x10 carry arrays.
         const single = writeFC === 5 || writeFC === 6
 
-        await window.modbusAPI.write({
-          functionCode: writeFC as number,
-          address: startAddr,
-          values: single ? payload[0] : payload
-        })
-        // A successful custom write consumes the pending edits, so the next
-        // Exec can read again. Preserve edits made while the request was in flight.
-        setMonitorData((prev) => (prev === monitorData ? { ...prev, editedAddresses: [] } : prev))
-        addLog('SYS', `Write OK to ${formatAddress(startAddr, addrFormat, addrBase)}`)
+        const written = new Map<number, number>()
+        const doneRuns: string[] = []
+        // Clear the edit flag only where the cell still holds what was sent, so
+        // an edit made while the request was in flight stays pending.
+        const clearWritten = (): void =>
+          setMonitorData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  editedAddresses: prev.editedAddresses.filter(
+                    (a) => written.get(a) !== prev.values[a - prev.startAddr]
+                  )
+                }
+              : prev
+          )
+
+        for (const run of runs) {
+          const words = run.map((a) => snapshot.values[a - snapshot.startAddr])
+          const payload: number[] | boolean[] = isCoil ? words.map((v) => v !== 0) : words
+          try {
+            await window.modbusAPI.write({
+              functionCode: writeFC,
+              address: run[0],
+              values: single ? payload[0] : payload
+            })
+          } catch (e: unknown) {
+            clearWritten()
+            const pending = edited.length - written.size
+            throw new Error(
+              doneRuns.length
+                ? `${errMsg(e)} (wrote ${doneRuns.join(', ')}; ${pending} edited cells still pending)`
+                : errMsg(e)
+            )
+          }
+          run.forEach((a, i) => written.set(a, words[i]))
+          doneRuns.push(runLabel(run))
+        }
+        clearWritten()
+        addLog('SYS', `Write OK to ${doneRuns.join(', ')}`)
         setOperationError(null)
 
         // Auto Refresh
@@ -634,6 +677,9 @@ const ModbusDebugger: React.FC = () => {
             setStandardFc={setStandardFc}
             customFcValue={customFcValue}
             setCustomFcValue={setCustomFcValue}
+            customDirection={customDirection}
+            setCustomDirection={setCustomDirection}
+            editedCount={monitorData?.editedAddresses.length ?? 0}
             address={address}
             setAddress={setAddress}
             countParam={countParam}

@@ -5,6 +5,8 @@ import { ByteStream, defaultIdleGap, rawTransaction, RawTransactionResult } from
 
 const STANDARD_READ_CODES = [0x01, 0x02, 0x03, 0x04]
 const STANDARD_WRITE_CODES = [0x05, 0x06, 0x0f, 0x10]
+/** Codes that change device state; a read must never put them on the wire. */
+const WRITE_ONLY_CODES = [0x05, 0x06, 0x0f, 0x10, 0x16, 0x17]
 const CLOSE_GRACE_MS = 2000
 const DEFAULT_TIMEOUT_MS = 1000
 
@@ -98,6 +100,7 @@ export class ModbusClient {
   }
 
   async read(params: ModbusReadParams): Promise<ModbusReadResult> {
+    validateRead(params)
     return this.mutex.run(async () => {
       const client = this.requireClient()
 
@@ -105,17 +108,22 @@ export class ModbusClient {
         // Custom-FC read: same framing problem as a custom write, so it goes
         // through the raw layer. Registers are returned as unsigned 16-bit.
         const body = Buffer.alloc(4)
-        body.writeUInt16BE(assertAddress(params.address), 0)
-        body.writeUInt16BE(params.count & 0xffff, 2)
+        body.writeUInt16BE(params.address, 0)
+        body.writeUInt16BE(params.count, 2)
         const { pdu } = await this.rawRequest(client, params.functionCode, body)
         return decodeRegisterPdu(pdu)
       }
 
       switch (params.functionCode) {
+        // modbus-serial unpacks whole bytes, so a 10-coil read yields 16
+        // booleans. The padding bits are not coils that were read.
         case 0x01:
-          return (await client.readCoils(params.address, params.count)).data
+          return (await client.readCoils(params.address, params.count)).data.slice(0, params.count)
         case 0x02:
-          return (await client.readDiscreteInputs(params.address, params.count)).data
+          return (await client.readDiscreteInputs(params.address, params.count)).data.slice(
+            0,
+            params.count
+          )
         case 0x03:
           return (await client.readHoldingRegisters(params.address, params.count)).data
         default:
@@ -125,6 +133,7 @@ export class ModbusClient {
   }
 
   async write(params: ModbusWriteParams): Promise<void> {
+    validateWrite(params)
     return this.mutex.run(async () => {
       const client = this.requireClient()
 
@@ -289,6 +298,84 @@ export class ModbusClient {
     } catch (e) {
       console.warn('Traffic monitor setup failed:', e)
     }
+  }
+}
+
+const fcHex = (fc: number): string => `0x${fc.toString(16).toUpperCase().padStart(2, '0')}`
+
+const isInt = (v: unknown, min: number, max: number): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max
+
+function validateFunctionCode(fc: unknown): asserts fc is number {
+  if (!isInt(fc, 1, 0x7f)) throw new Error(`Invalid function code: ${fc} (expected 1-127)`)
+}
+
+function validateAddress(address: unknown): asserts address is number {
+  if (!isInt(address, 0, 0xffff)) {
+    throw new Error(`Invalid address: ${address} (expected an integer 0-65535)`)
+  }
+}
+
+/**
+ * Every read is checked here, in main, so the IPC handlers cannot pass a
+ * request through that the renderer would have refused.
+ */
+function validateRead(params: ModbusReadParams): void {
+  if (!params || typeof params !== 'object') throw new Error('Invalid read request')
+  const { functionCode: fc, address, count } = params
+  validateFunctionCode(fc)
+  if (WRITE_ONLY_CODES.includes(fc)) {
+    throw new Error(`Function code ${fcHex(fc)} is a write code and cannot be used for a read`)
+  }
+  validateAddress(address)
+  const max = fc <= 0x02 ? 2000 : fc <= 0x04 ? 125 : 127
+  if (!isInt(count, 1, max)) {
+    throw new Error(`Invalid count: ${count} (expected 1-${max} for function code ${fcHex(fc)})`)
+  }
+  if (address + count > 0x10000) throw new Error('Read range extends beyond address 0xFFFF')
+}
+
+/** Checks direction, address and that the values match what the code carries. */
+function validateWrite(params: ModbusWriteParams): void {
+  if (!params || typeof params !== 'object') throw new Error('Invalid write request')
+  const { functionCode: fc, address, values } = params
+  validateFunctionCode(fc)
+  if (STANDARD_READ_CODES.includes(fc)) {
+    throw new Error(`Function code ${fcHex(fc)} is a read code and cannot be used for a write`)
+  }
+  validateAddress(address)
+
+  const isWord = (v: unknown): boolean => isInt(v, 0, 0xffff)
+  const isCustomWord = (v: unknown): boolean => isInt(v, -32768, 0xffff)
+  const checkArray = (check: (v: unknown) => boolean, max: number, what: string): void => {
+    if (
+      !Array.isArray(values) ||
+      values.length < 1 ||
+      values.length > max ||
+      !values.every((v) => check(v))
+    ) {
+      throw new Error(`Function code ${fcHex(fc)} needs 1-${max} ${what}`)
+    }
+    if (address + values.length > 0x10000) {
+      throw new Error('Write range extends beyond address 0xFFFF')
+    }
+  }
+
+  switch (fc) {
+    case 0x05:
+      if (typeof values !== 'boolean') throw new Error('Function code 0x05 needs one boolean')
+      break
+    case 0x06:
+      if (!isWord(values)) throw new Error('Function code 0x06 needs one integer 0-65535')
+      break
+    case 0x0f:
+      checkArray((v) => typeof v === 'boolean', 1968, 'booleans')
+      break
+    case 0x10:
+      checkArray(isWord, 123, 'integers 0-65535')
+      break
+    default:
+      checkArray(isCustomWord, 127, 'integers -32768..65535')
   }
 }
 
