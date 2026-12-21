@@ -316,17 +316,8 @@ const ModbusDebugger: React.FC = () => {
 
   // A different device, slave or address table makes every value on screen
   // stale: clear them to unread, and drop pending edits so none reaches
-  // handleWrite. The device is the link the settings name (host and port, or
-  // serial port), so edits made for one device are never written to another.
-  const deviceKey =
-    settings.mode === 'TCP'
-      ? `TCP|${settings.ipAddress}:${settings.port}`
-      : `RTU|${settings.serialPort}`
-  const tableKey = `${deviceKey}|${settings.slaveId}|${addressTable(fcNum)}`
-  const tableKeyRef = useRef(tableKey)
-  useEffect(() => {
-    if (tableKeyRef.current === tableKey) return
-    tableKeyRef.current = tableKey
+  // handleWrite.
+  const invalidateGrid = useCallback(() => {
     const dropped = monitorDataRef.current?.editedAddresses.length ?? 0
     setMonitorData((prev) =>
       prev
@@ -334,7 +325,35 @@ const ModbusDebugger: React.FC = () => {
         : prev
     )
     if (dropped > 0) addLog('SYS', `Discarded ${dropped} pending edits`)
-  }, [tableKey, addLog])
+  }, [addLog])
+  const tableKey = `${settings.slaveId}|${addressTable(fcNum)}`
+  const tableKeyRef = useRef(tableKey)
+  useEffect(() => {
+    if (tableKeyRef.current === tableKey) return
+    tableKeyRef.current = tableKey
+    invalidateGrid()
+  }, [tableKey, invalidateGrid])
+  // The device is the link the settings named when a connection was last made
+  // (host and port, or serial port), not the live text of the fields: typing a
+  // new address while offline discards nothing. Connecting to a different
+  // device than the one the grid belongs to discards it, so edits made for one
+  // device are never written to another. Edits made before any connection
+  // belong to no device and are kept.
+  const deviceKey =
+    settings.mode === 'TCP'
+      ? `TCP|${settings.ipAddress}:${settings.port}`
+      : `RTU|${settings.serialPort}`
+  const deviceKeyRef = useRef(deviceKey)
+  useEffect(() => {
+    deviceKeyRef.current = deviceKey
+  })
+  const [linkDevice, setLinkDevice] = useState<string | null>(null)
+  const linkDeviceRef = useRef<string | null>(null)
+  useEffect(() => {
+    const prev = linkDeviceRef.current
+    linkDeviceRef.current = linkDevice
+    if (prev !== null && prev !== linkDevice) invalidateGrid()
+  }, [linkDevice, invalidateGrid])
 
   // Subscribe to raw logs - Robust Logic
   useEffect(() => {
@@ -533,6 +552,9 @@ const ModbusDebugger: React.FC = () => {
       }
       if (next.state === 'connected' && prev.state !== 'connected') {
         next.warnings?.forEach((w) => addLog('SYS', w, { level: 'error' }))
+        // The connection fields are locked while connecting, so they name the
+        // device just connected (also after a renderer reload while connected).
+        setLinkDevice(deviceKeyRef.current)
       }
       setLink(next)
     }
