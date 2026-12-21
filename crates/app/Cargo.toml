@@ -27,8 +27,8 @@ windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_Foundatio
 driver = ["gpui-kit/driver"]
 
 # Formats are chosen per platform on the command line (`-f nsis`, `-f app,dmg`,
-# `-f deb,appimage`); see .github/workflows/ci.yml. Every person-like field holds
-# the role value "ModbusX maintainers": CI fails on any at-sign in this file.
+# `-f deb`); see .github/workflows/ci.yml. Every person-like field holds the role
+# value "ModbusX maintainers": CI fails on any email address in this file.
 [package.metadata.packager]
 product-name = "ModbusX-rs"
 identifier = "com.LAMSTREAM.ModbusX.rs"

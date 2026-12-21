@@ -26,11 +26,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Every person-like field must hold the role value "ModbusX maintainers".
-      # Fails on any `@` in a tracked Cargo.toml (package and workspace authors
-      # included) or packager config, e.g. an email left by `cargo new`.
+      # Fails on any email address in a tracked Cargo.toml (package and workspace
+      # authors included) or packager config, e.g. one left by `cargo new`.
+      # `@<n>x.png` icon names (the @2x density suffix cargo-packager needs) are allowed.
       - name: Personal-data guard
         run: |
-          ! git ls-files '*Cargo.toml' 'Packager.toml' 'packager.json' | xargs -r grep -n '@'
+          ! git ls-files '*Cargo.toml' 'Packager.toml' 'packager.json' \
+            | xargs -r grep -nE '[[:alnum:]._%+-]+@[[:alnum:]-]+(\.[[:alnum:]-]+)+' \
+            | grep -vE '@[0-9]+x\.(png|ico|icns|svg)'
 
       - name: Install Linux dependencies
         run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS
