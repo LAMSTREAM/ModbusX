@@ -6,10 +6,8 @@ import tailwindcss from '@tailwindcss/vite'
 export default defineConfig({
   main: {
     build: {
-      externalizeDeps: true,
-      rolldownOptions: {
-        external: ['serialport']
-      }
+      // Externalizes every `dependencies` entry, serialport's native addon included.
+      externalizeDeps: true
     }
   },
   preload: {

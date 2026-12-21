@@ -6,13 +6,17 @@ directories:
 # size set from it. Kept under build/icons/ rather than as build/icon.png so the
 # whole authored icon set lives together.
 icon: build/icons/icon.png
+# An allowlist: only electron-vite's three output folders, the manifest and the
+# licence. out/ can also hold local browser profiles, screenshots and scripts
+# that electron-vite never cleans, so it is not listed whole. Production
+# node_modules are still added from `dependencies` by electron-builder.
 files:
-  - '!**/.vscode/*'
-  - '!src/*'
-  - '!electron.vite.config.{js,ts,mjs,cjs}'
-  - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
-  - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
-  - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
+  - out/main/**/*
+  - out/preload/**/*
+  - out/renderer/**/*
+  - package.json
+  - LICENSE
+  - '!**/*.map'
 # BrowserWindow's `icon` is read by native code that cannot see inside an asar,
 # so the Linux window icon must exist as a real file on disk. asarUnpack globs
 # proved unreliable here (the entry stayed packed), so the icon is copied out
@@ -45,11 +49,6 @@ mac:
       arch: [x64, arm64]
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
-  extendInfo:
-    - NSCameraUsageDescription: Application requests access to the device's camera.
-    - NSMicrophoneUsageDescription: Application requests access to the device's microphone.
-    - NSDocumentsFolderUsageDescription: Application requests access to the user's Documents folder.
-    - NSDownloadsFolderUsageDescription: Application requests access to the user's Downloads folder.
   notarize: false
 dmg:
   artifactName: ${name}-${version}-${arch}.${ext}
