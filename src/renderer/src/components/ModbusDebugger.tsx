@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
-import { ConnectionSettings, ModbusRawLog } from '../../../modbus/modbus'
+import { ConnectionSettings, ModbusConnectionState, ModbusRawLog } from '../../../modbus/modbus'
 import TitleBar from './TitleBar'
 import AppSettings from './AppSettings'
 import RegisterBlock from './RegisterBlock'
@@ -105,7 +105,13 @@ const ModbusDebugger: React.FC = () => {
   // Distinguishes "not scanned yet" from "scanned and found nothing", so the
   // dropdown can say which.
   const [portsScanned, setPortsScanned] = useState(false)
-  const [connected, setConnected] = useState(false)
+  // Link state is owned by main and pushed here; `connected` is derived from it
+  // only, so a link that drops on its own is never shown as Online.
+  const [link, setLink] = useState<ModbusConnectionState>({ state: 'disconnected' })
+  const connected = link.state === 'connected'
+  const [disconnecting, setDisconnecting] = useState(false)
+  // Exec pressed during a silent poll runs as soon as the poll finishes.
+  const [execQueued, setExecQueued] = useState(false)
   // Distinguishes "never connected" from "dropped with an error" for the
   // status indicator; the button label alone cannot tell them apart.
   const [connError, setConnError] = useState<string | null>(null)
@@ -141,6 +147,13 @@ const ModbusDebugger: React.FC = () => {
   // `sending` is read from inside interval/async closures, where the state
   // value is stale. The ref is the authoritative busy flag.
   const busyRef = useRef(false)
+  // Blocks new requests from the moment Disconnect is pressed until it resolves.
+  const disconnectingRef = useRef(false)
+  // Bumped on every disconnect; a read that started before it is discarded.
+  const linkEpochRef = useRef(0)
+  const pollInFlightRef = useRef(false)
+  const execQueuedRef = useRef(false)
+  const mainActionRef = useRef<() => void>(() => {})
 
   const effectiveFc = customFcMode ? customFcValue : standardFc
   const fcNum = parseFC(effectiveFc)
@@ -314,6 +327,7 @@ const ModbusDebugger: React.FC = () => {
       // one — overlapping requests on one client time each other out.
       if (
         busyRef.current ||
+        disconnectingRef.current ||
         isWrite ||
         rtuBroadcast ||
         getReadRangeError(parseFC(effectiveFc), writeAddress, writeCount)
@@ -449,31 +463,67 @@ const ModbusDebugger: React.FC = () => {
     if (settings.mode === 'RTU') void scanPorts()
   }, [settings.mode, scanPorts])
 
+  // Main pushes every link state change; read the current one on mount too, so
+  // a renderer reload while connected shows the truth.
+  const linkRef = useRef(link)
+  useEffect(() => {
+    const apply = (next: ModbusConnectionState): void => {
+      const prev = linkRef.current
+      linkRef.current = next
+      if (next.state === 'lost' && prev.state !== 'lost') {
+        setAutoRead(false)
+        addLog('SYS', `Connection lost: ${next.reason ?? 'unknown reason'}`, { level: 'error' })
+      }
+      if (next.state === 'connected' && prev.state !== 'connected') {
+        next.warnings?.forEach((w) => addLog('SYS', w, { level: 'error' }))
+      }
+      setLink(next)
+    }
+    const unsubscribe = window.modbusAPI.onConnectionState(apply)
+    window.modbusAPI.getConnectionState().then(apply, () => undefined)
+    return unsubscribe
+  }, [addLog])
+
   const handleConnect = async () => {
-    if (busyRef.current) return
+    if (connected) {
+      // Disconnect is never ignored, even while a request is in flight: main's
+      // mutex queues it behind that request, and the epoch bump discards the
+      // request's late result.
+      if (disconnectingRef.current) return
+      disconnectingRef.current = true
+      linkEpochRef.current++
+      execQueuedRef.current = false
+      setExecQueued(false)
+      setAutoRead(false)
+      setDisconnecting(true)
+      setConnError(null)
+      setOperationError(null)
+      try {
+        await minDelay(window.modbusAPI.disconnect())
+        addLog('SYS', 'Disconnected')
+      } catch (e: unknown) {
+        addLog('SYS', 'Disconnect Error', { detail: errMsg(e), level: 'error' })
+      } finally {
+        disconnectingRef.current = false
+        setDisconnecting(false)
+      }
+      return
+    }
+
+    if (busyRef.current || disconnectingRef.current) return
     busyRef.current = true
     setSending(true)
     setConnError(null)
     setOperationError(null)
     try {
-      if (connected) {
-        await minDelay(window.modbusAPI.disconnect())
-        setConnected(false)
-        setConnError(null)
-        setAutoRead(false)
-        addLog('SYS', 'Disconnected')
-      } else {
-        if (settings.mode === 'RTU' && !settings.serialPort) {
-          setConnError('Select a serial port before connecting.')
-          return
-        }
-        await minDelay(window.modbusAPI.connect(settings))
-        setConnected(true)
-        setConnError(null)
-        addLog('SYS', `Connected (Timeout: ${settings.timeout}ms)`)
+      if (settings.mode === 'RTU' && !settings.serialPort) {
+        setConnError('Select a serial port before connecting.')
+        return
       }
+      await minDelay(window.modbusAPI.connect(settings))
+      setConnError(null)
+      addLog('SYS', `Connected (Timeout: ${settings.timeout}ms)`)
     } catch (e: unknown) {
-      setConnected(false)
       setConnError(errMsg(e))
       addLog('SYS', 'Connection Error', { detail: errMsg(e), level: 'error' })
     } finally {
@@ -483,8 +533,10 @@ const ModbusDebugger: React.FC = () => {
   }
 
   const handleRead = async (silent = false) => {
-    if (busyRef.current) return
+    if (busyRef.current || disconnectingRef.current) return
     busyRef.current = true
+    pollInFlightRef.current = silent
+    const epoch = linkEpochRef.current
     try {
       // The field holds a DISPLAY address; the wire wants it without the base.
       const addrNum = toWireAddress(address, addrFormat, addrBase)
@@ -502,6 +554,8 @@ const ModbusDebugger: React.FC = () => {
           address: addrNum,
           count
         })
+        // The link was disconnected while this read was queued or in flight.
+        if (epoch !== linkEpochRef.current) return
         // A reply with the wrong number of values is not a successful read.
         if (res.length !== count) {
           throw new Error(`Device returned ${res.length} values for a request of ${count}`)
@@ -529,18 +583,27 @@ const ModbusDebugger: React.FC = () => {
           )
       }
       await (silent ? execute() : minDelay(execute()))
-      setOperationError(null)
+      if (epoch === linkEpochRef.current) setOperationError(null)
     } catch (e: unknown) {
-      setOperationError(`Read failed: ${errMsg(e)}`)
-      addLog('SYS', 'Read Error', { detail: errMsg(e), level: 'error' })
+      if (epoch === linkEpochRef.current) {
+        setOperationError(`Read failed: ${errMsg(e)}`)
+        addLog('SYS', 'Read Error', { detail: errMsg(e), level: 'error' })
+      }
     } finally {
       busyRef.current = false
+      pollInFlightRef.current = false
       if (!silent) setSending(false)
+      if (execQueuedRef.current) {
+        execQueuedRef.current = false
+        setExecQueued(false)
+        // The latest render's action: whatever Exec means now.
+        mainActionRef.current()
+      }
     }
   }
 
   const handleWrite = async () => {
-    if (busyRef.current || !monitorData) return
+    if (busyRef.current || disconnectingRef.current || !monitorData) return
     busyRef.current = true
     const snapshot = monitorData
     try {
@@ -665,7 +728,16 @@ const ModbusDebugger: React.FC = () => {
   }
 
   const handleMainAction = () => {
-    if (!connected || busyRef.current) return
+    if (!connected || disconnectingRef.current) return
+    if (busyRef.current) {
+      // A silent poll is in flight: run this press as soon as it finishes
+      // (latest press wins) instead of dropping it.
+      if (pollInFlightRef.current) {
+        execQueuedRef.current = true
+        setExecQueued(true)
+      }
+      return
+    }
     if (isWrite && writeRangeError) {
       setOperationError(`Write failed: ${writeRangeError}`)
       addLog('SYS', 'Write Error', { detail: writeRangeError, level: 'error' })
@@ -674,6 +746,10 @@ const ModbusDebugger: React.FC = () => {
     if (isWrite) handleWrite()
     else handleRead(false)
   }
+
+  useEffect(() => {
+    mainActionRef.current = handleMainAction
+  })
 
   const toggleAddrFormat = () => {
     // Converts the radix of the DISPLAY value only. The base offset is a plain
@@ -783,6 +859,8 @@ const ModbusDebugger: React.FC = () => {
             scanPorts={scanPorts}
             connected={connected}
             sending={sending}
+            disconnecting={disconnecting}
+            linkLost={link.state === 'lost'}
             connError={connError}
             onConnect={handleConnect}
             preventEnter={preventEnter}
@@ -813,8 +891,9 @@ const ModbusDebugger: React.FC = () => {
             effectiveFc={effectiveFc}
             writeMode={isWrite}
             connected={connected}
-            sending={sending}
-            operationError={connError ? `Connection failed: ${connError}` : operationError}
+            sending={sending || disconnecting}
+            execQueued={execQueued}
+            operationError={connError ?? operationError}
             onMainAction={handleMainAction}
           />
         </div>

@@ -47,6 +47,8 @@ export interface CommandBarProps {
   writeMode: boolean
   connected: boolean
   sending: boolean
+  /** Exec was pressed during a silent poll and will run when it finishes. */
+  execQueued: boolean
   operationError: string | null
   onMainAction: () => void
 }
@@ -85,6 +87,7 @@ const CommandBar: React.FC<CommandBarProps> = ({
   writeMode,
   connected,
   sending,
+  execQueued,
   operationError,
   onMainAction
 }) => {
@@ -124,6 +127,16 @@ const CommandBar: React.FC<CommandBarProps> = ({
     slaveError,
     operationError
   ].filter(Boolean)
+  // Auto-read stays on but its ticks are skipped in these cases; say so.
+  const autoPause =
+    connected && autoRead
+      ? writeMode
+        ? 'Auto-read paused: write direction selected'
+        : invalid
+          ? 'Auto-read paused: invalid range'
+          : null
+      : null
+  if (autoPause && invalid) errors.unshift(autoPause)
   const submitOnEnter = (e: React.KeyboardEvent): void => {
     if (e.key === 'Enter' && !invalid) onMainAction()
   }
@@ -291,7 +304,13 @@ const CommandBar: React.FC<CommandBarProps> = ({
             ) : (
               <ArrowRight size={14} />
             )}
-            {sending ? 'Wait…' : writeMode ? 'Exec · Write' : 'Exec · Read'}
+            {execQueued
+              ? 'Queued…'
+              : sending
+                ? 'Wait…'
+                : writeMode
+                  ? 'Exec · Write'
+                  : 'Exec · Read'}
           </Button>
         </div>
       </div>
@@ -320,7 +339,7 @@ const CommandBar: React.FC<CommandBarProps> = ({
             <>
               {connected
                 ? autoRead
-                  ? `Auto-read every ${autoReadInterval} ms`
+                  ? (autoPause ?? `Auto-read every ${autoReadInterval} ms`)
                   : 'Ready to execute'
                 : 'Connect to execute · Edit values offline'}
               <span className="ml-3">

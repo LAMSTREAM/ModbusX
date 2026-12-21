@@ -1,5 +1,5 @@
 // modbus-ipc.ts
-import { ipcMain } from 'electron'
+import { BrowserWindow, ipcMain } from 'electron'
 import { SerialPort } from 'serialport'
 import { ModbusClient } from './modbus-client'
 import { ModbusLogger } from './modbus-logger'
@@ -7,6 +7,15 @@ import { ConnectionSettings, ModbusReadParams, ModbusWriteParams } from './modbu
 
 const logger = new ModbusLogger()
 const client = new ModbusClient(logger)
+
+// Main owns the link state; every window is told of each change.
+client.setStateListener((state) => {
+  BrowserWindow.getAllWindows().forEach((win) => {
+    win.webContents.send('modbus-connection-state', state)
+  })
+})
+
+ipcMain.handle('modbus-get-state', () => client.getState())
 
 ipcMain.handle('modbus-connect', async (_event, options: ConnectionSettings) => {
   await client.connect(options)

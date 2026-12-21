@@ -5,6 +5,7 @@ import {
   ModbusReadParams,
   ModbusWriteParams,
   ModbusRawLog,
+  ModbusConnectionState,
   ConnectionSettings
 } from './modbus'
 
@@ -21,5 +22,12 @@ export const modbusHandler: IModbusAPI = {
     ipcRenderer.on('modbus-raw-log', handler)
     const unsubscribe = () => ipcRenderer.removeListener('modbus-raw-log', handler)
     return unsubscribe
-  }
+  },
+
+  onConnectionState: (callback) => {
+    const handler = (_: IpcRendererEvent, state: ModbusConnectionState) => callback(state)
+    ipcRenderer.on('modbus-connection-state', handler)
+    return () => ipcRenderer.removeListener('modbus-connection-state', handler)
+  },
+  getConnectionState: () => ipcRenderer.invoke('modbus-get-state')
 }

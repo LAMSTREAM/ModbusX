@@ -27,6 +27,10 @@ export interface SettingsBarProps {
   scanPorts: () => void
   connected: boolean
   sending: boolean
+  /** Disconnect pressed and not yet finished. */
+  disconnecting: boolean
+  /** The link dropped without the user disconnecting. */
+  linkLost: boolean
   connError: string | null
   onConnect: () => void
   preventEnter: (e: React.KeyboardEvent) => void
@@ -40,6 +44,8 @@ const SettingsBar: React.FC<SettingsBarProps> = ({
   scanPorts,
   connected,
   sending,
+  disconnecting,
+  linkLost,
   connError,
   onConnect,
   preventEnter
@@ -61,10 +67,16 @@ const SettingsBar: React.FC<SettingsBarProps> = ({
             aria-hidden="true"
             className={cn(
               'size-1.5 rounded-full',
-              connected ? 'bg-success' : connError ? 'bg-destructive' : 'bg-faint'
+              connected ? 'bg-success' : linkLost || connError ? 'bg-destructive' : 'bg-faint'
             )}
           />
-          {connected ? 'Online' : connError ? 'Connection failed' : 'Offline'}
+          {connected
+            ? 'Online'
+            : linkLost
+              ? 'Connection lost'
+              : connError
+                ? 'Connection failed'
+                : 'Offline'}
         </span>
       </div>
 
@@ -222,17 +234,24 @@ const SettingsBar: React.FC<SettingsBarProps> = ({
 
         <Button
           onClick={onConnect}
-          disabled={sending || connectBlocked}
+          // Disconnect stays available while a request is in flight.
+          disabled={disconnecting || (!connected && (sending || connectBlocked))}
           title={connectBlocked ? fieldErrorText : undefined}
           className={cn(
             'h-9 w-full self-end font-semibold',
             connected && 'bg-destructive text-destructive-foreground hover:bg-destructive/90'
           )}
         >
-          {sending && (
+          {(disconnecting || (sending && !connected)) && (
             <LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" />
           )}
-          {sending ? 'Wait…' : connected ? 'Disconnect' : 'Connect'}
+          {disconnecting
+            ? 'Disconnecting…'
+            : connected
+              ? 'Disconnect'
+              : sending
+                ? 'Wait…'
+                : 'Connect'}
         </Button>
       </div>
     </section>

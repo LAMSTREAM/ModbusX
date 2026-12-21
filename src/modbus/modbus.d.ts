@@ -38,6 +38,17 @@ export interface ModbusRawLog {
   rx?: Uint8Array
 }
 
+/** Link state owned by main. `lost` = dropped without the user disconnecting. */
+export type ModbusLinkState = 'disconnected' | 'connecting' | 'connected' | 'lost'
+
+export interface ModbusConnectionState {
+  state: ModbusLinkState
+  /** Why the link was lost (state `lost` only). */
+  reason?: string
+  /** Problems that do not stop the link, e.g. the raw traffic monitor is unavailable. */
+  warnings?: string[]
+}
+
 export interface IModbusAPI {
   connect: (options: ConnectionSettings) => Promise<void>
   disconnect: () => Promise<void>
@@ -47,4 +58,9 @@ export interface IModbusAPI {
   scanSerialPorts: () => Promise<{ path: string; manufacturer?: string }[]>
 
   subscribeRawLog: (callback: (log: ModbusRawLog) => void) => () => void
+
+  /** Pushed by main on every link state change; returns an unsubscribe function. */
+  onConnectionState: (callback: (state: ModbusConnectionState) => void) => () => void
+  /** The current link state, e.g. after a renderer reload. */
+  getConnectionState: () => Promise<ModbusConnectionState>
 }

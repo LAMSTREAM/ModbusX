@@ -1,6 +1,12 @@
 import ModbusRTU from 'modbus-serial'
 import { ModbusLogger } from './modbus-logger'
-import { ConnectionSettings, ModbusReadParams, ModbusWriteParams, ModbusReadResult } from './modbus'
+import {
+  ConnectionSettings,
+  ModbusConnectionState,
+  ModbusReadParams,
+  ModbusWriteParams,
+  ModbusReadResult
+} from './modbus'
 import { ByteStream, defaultIdleGap, rawTransaction, RawTransactionResult } from './modbus-raw'
 
 const STANDARD_READ_CODES = [0x01, 0x02, 0x03, 0x04]
@@ -9,6 +15,18 @@ const STANDARD_WRITE_CODES = [0x05, 0x06, 0x0f, 0x10]
 const WRITE_ONLY_CODES = [0x05, 0x06, 0x0f, 0x10, 0x16, 0x17]
 const CLOSE_GRACE_MS = 2000
 const DEFAULT_TIMEOUT_MS = 1000
+/**
+ * Floor for opening a link. The response timeout can be far shorter than a
+ * TCP handshake or a USB-serial open, so it is not used alone.
+ */
+const CONNECT_DEADLINE_MIN_MS = 3000
+const TRAFFIC_MONITOR_WARNING = 'Raw traffic monitor unavailable: modbus-serial internals changed'
+
+type EventSource = {
+  on(event: string, listener: (...args: unknown[]) => void): unknown
+  removeListener(event: string, listener: (...args: unknown[]) => void): unknown
+  once(event: string, listener: (...args: unknown[]) => void): unknown
+}
 
 /**
  * Serialises async work. `modbus-serial` keeps a single in-flight transaction
@@ -35,9 +53,65 @@ export class ModbusClient {
   private slaveId = 1
   private timeout = DEFAULT_TIMEOUT_MS
   private idleGapMs = defaultIdleGap()
+  private state: ModbusConnectionState = { state: 'disconnected' }
+  private stateListener: ((state: ModbusConnectionState) => void) | null = null
+  /** Removes the loss listeners attached to a connected client. */
+  private linkDetach = new WeakMap<ModbusRTU, () => void>()
 
   constructor(logger: ModbusLogger) {
     this.logger = logger
+  }
+
+  /** Receives every link state change (one listener: the IPC broadcaster). */
+  setStateListener(listener: (state: ModbusConnectionState) => void): void {
+    this.stateListener = listener
+  }
+
+  getState(): ModbusConnectionState {
+    return this.state
+  }
+
+  private report(state: ModbusConnectionState): void {
+    this.state = state
+    this.stateListener?.(state)
+  }
+
+  /**
+   * Watch a connected client for the link dropping: a closed socket, a
+   * vanished serial port, or a port error. The stream's own `close` is used,
+   * not only the client's: modbus-serial's TCP port suppresses its `close`
+   * event when a socket error came first (e.g. the server process died). A listener only acts while the
+   * client is still the current one, so a deliberate disconnect or reconnect
+   * (which removes these listeners first, in closeQuietly) is never reported
+   * as lost. The `error` listener also keeps a port error from becoming an
+   * unhandled 'error' event in main.
+   */
+  private watchLink(client: ModbusRTU): void {
+    const stream = this.getStream(client) as unknown as EventSource | null
+    let lastError: string | undefined
+    const onLost = (reason: string): void => {
+      if (this.client !== client) return
+      this.client = null
+      void this.closeQuietly(client)
+      this.report({ state: 'lost', reason })
+    }
+    const onClose = (): void => onLost(lastError ?? 'the connection was closed')
+    const onError = (e: unknown): void => onLost(errorMessage(e))
+    const onStreamError = (e: unknown): void => {
+      lastError = errorMessage(e)
+    }
+    // ModbusRTU is an EventEmitter; its typings only declare `on`.
+    const emitter = client as unknown as EventSource
+    emitter.on('close', onClose)
+    emitter.on('error', onError)
+    stream?.on('error', onStreamError)
+    stream?.on('close', onClose)
+    this.linkDetach.set(client, () => {
+      emitter.removeListener('close', onClose)
+      emitter.removeListener('error', onError)
+      stream?.removeListener('error', onStreamError)
+      stream?.removeListener('close', onClose)
+    })
   }
 
   async connect(options: ConnectionSettings): Promise<void> {
@@ -47,6 +121,7 @@ export class ModbusClient {
     const timeout = validateTimeout(options?.timeout)
     const port = options?.mode === 'TCP' ? validatePort(options.port) : 502
     return this.mutex.run(async () => {
+      this.report({ state: 'connecting' })
       // Close any previous client unconditionally and *wait* for it. Gating this
       // on `isOpen` leaks the handle when the port is still opening, and not
       // awaiting it means the OS still holds the port when we reopen — which
@@ -58,6 +133,11 @@ export class ModbusClient {
       const newClient = new ModbusRTU()
       this.timeout = timeout
       newClient.setTimeout(this.timeout)
+      const deadline = Math.max(this.timeout, CONNECT_DEADLINE_MIN_MS)
+      let timedOut = false
+      const onDeadline = (): void => {
+        timedOut = true
+      }
 
       try {
         if (options.mode === 'TCP') {
@@ -66,19 +146,35 @@ export class ModbusClient {
           // unreachable host would otherwise hang for the OS SYN timeout.
           await withTimeout(
             newClient.connectTCP(options.ipAddress, { port }),
-            this.timeout,
-            `Timed out connecting to ${options.ipAddress}:${port}`
+            deadline,
+            `Timed out connecting to ${options.ipAddress}:${port}`,
+            onDeadline
           )
           this.idleGapMs = defaultIdleGap()
         } else {
           if (!options.serialPort) throw new Error('RTU mode requires serialPort')
           const baudRate = options.baudRate || 9600
-          await newClient.connectRTUBuffered(options.serialPort, {
+          const opening = newClient.connectRTUBuffered(options.serialPort, {
             baudRate,
             dataBits: options.dataBits || 8,
             parity: options.parity || 'none',
             stopBits: options.stopBits || 1
           })
+          // A hung open must not hold the mutex forever. If the open completes
+          // after the deadline, close it, or the OS keeps the port and every
+          // later open fails with "Access denied".
+          await withTimeout(
+            opening,
+            deadline,
+            `Timed out opening ${options.serialPort}; if the port stays unavailable, re-plug the adapter`,
+            () => {
+              onDeadline()
+              opening.then(
+                () => this.closeQuietly(newClient),
+                () => undefined
+              )
+            }
+          )
           this.idleGapMs = defaultIdleGap(baudRate)
         }
 
@@ -87,10 +183,21 @@ export class ModbusClient {
         newClient.setID(this.slaveId)
         this.client = newClient
 
-        this.setupTrafficMonitor(newClient)
+        const monitored = this.setupTrafficMonitor(newClient)
+        this.watchLink(newClient)
+        this.report({
+          state: 'connected',
+          ...(monitored ? {} : { warnings: [TRAFFIC_MONITOR_WARNING] })
+        })
       } catch (err: unknown) {
+        if (timedOut && options.mode === 'TCP') {
+          // The handshake is still pending; destroy the socket so it stops now.
+          const socket = this.getStream(newClient) as { destroy?: () => void } | null
+          socket?.destroy?.()
+        }
         await this.closeQuietly(newClient)
         this.client = null
+        this.report({ state: 'disconnected' })
         throw new Error(`Connection failed: ${errorMessage(err)}`)
       }
     })
@@ -101,6 +208,7 @@ export class ModbusClient {
       const c = this.client
       this.client = null
       if (c) await this.closeQuietly(c)
+      this.report({ state: 'disconnected' })
     })
   }
 
@@ -256,6 +364,10 @@ export class ModbusClient {
 
   /** Resolves once the client is closed; never rejects and never hangs. */
   private closeQuietly(client: ModbusRTU): Promise<void> {
+    // A deliberate close is not a lost link.
+    this.linkDetach.get(client)?.()
+    this.linkDetach.delete(client)
+    this.guardLateErrors(client)
     return new Promise<void>((resolve) => {
       let done = false
       const finish = (): void => {
@@ -274,6 +386,25 @@ export class ModbusClient {
     })
   }
 
+  /**
+   * modbus-serial's close() removes its own port `error` listener, so a port
+   * error that arrives after it (an unplugged adapter) would be an unhandled
+   * 'error' event and throw in main. Swallow errors on the port wrapper and the
+   * underlying stream until the stream reports `close`.
+   */
+  private guardLateErrors(client: ModbusRTU): void {
+    const wrapper = (client as unknown as { _port?: EventSource })._port ?? null
+    const stream = this.getStream(client) as unknown as EventSource | null
+    const ignore = (): void => undefined
+    const targets = [wrapper, stream].filter(
+      (t): t is EventSource => !!t && typeof t.on === 'function'
+    )
+    targets.forEach((t) => t.on('error', ignore))
+    if (stream && typeof stream.once === 'function') {
+      stream.once('close', () => targets.forEach((t) => t.removeListener('error', ignore)))
+    }
+  }
+
   private getStream(client: ModbusRTU): ByteStream | null {
     const clientAny = client as unknown as {
       _port?: { _client?: ByteStream }
@@ -287,7 +418,8 @@ export class ModbusClient {
     if (port && Buffer.isBuffer(port._buffer)) port._buffer = Buffer.alloc(0)
   }
 
-  private setupTrafficMonitor(client: ModbusRTU): void {
+  /** Hooks the raw TX/RX log onto the stream; false when there is no stream to hook. */
+  private setupTrafficMonitor(client: ModbusRTU): boolean {
     try {
       const stream = this.getStream(client) as
         (ByteStream & { write: (chunk: Buffer, ...args: unknown[]) => boolean }) | null
@@ -304,10 +436,12 @@ export class ModbusClient {
           this.logger.pushTxRx(chunk, undefined)
           return originalWrite.call(stream, chunk, ...args)
         }
+        return true
       }
     } catch (e) {
       console.warn('Traffic monitor setup failed:', e)
     }
+    return false
   }
 }
 
@@ -441,9 +575,17 @@ function decodeRegisterPdu(pdu: Uint8Array): number[] {
   return values
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  message: string,
+  onTimeout?: () => void
+): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(message)), ms)
+    const timer = setTimeout(() => {
+      onTimeout?.()
+      reject(new Error(message))
+    }, ms)
     promise.then(
       (v) => {
         clearTimeout(timer)

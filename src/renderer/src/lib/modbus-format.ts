@@ -58,7 +58,15 @@ export const getConnectionFieldErrors = (settings: ConnectionSettings): Connecti
   return errors
 }
 
-export const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+/**
+ * The message as main wrote it. Electron prefixes a rejected invoke with
+ * "Error invoking remote method '<channel>': <Name>Error: "; strip that once.
+ */
+export const errMsg = (e: unknown): string =>
+  (e instanceof Error ? e.message : String(e)).replace(
+    /^Error invoking remote method '[^']+': (?:[A-Za-z]*Error: )?/,
+    ''
+  )
 
 // Robust Buffer Handling: Handles Uint8Array, Array, and Electron IPC Buffer objects
 export const buf2hex = (input: unknown) => {
