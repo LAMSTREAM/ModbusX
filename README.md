@@ -2,39 +2,55 @@
 
 ModbusX is a cross-platform desktop debugger for Modbus devices, built with Electron, React, and TypeScript. It talks to devices over serial (Modbus RTU) and network (Modbus TCP) links: configure a connection, send read and write requests, inspect the results in an editable register grid, and watch the raw frames on the wire.
 
----
-
-## Screenshots
-
-Reading 30 holding registers over Modbus TCP, with the raw request and response frames in the log:
-
-![Reading holding registers in the light theme](docs/screenshots/read-light.png)
-
-The same read in the dark theme:
-
-![Reading holding registers in the dark theme](docs/screenshots/read-dark.png)
-
-Writing with 0x10: two cells have been edited, the status line counts them, and only those two registers will be sent:
-
-![Two edited cells pending a 0x10 write](docs/screenshots/write-light.png)
-
-The screenshots were taken against the bundled simulator (`node scripts/modbus-sim.js`), so the register values are its test pattern.
+![ModbusX reading 30 holding registers over Modbus TCP](docs/screenshots/main.png)
 
 ---
 
 ## Features
 
-- Modbus RTU over a serial port (baud rate, data bits, parity and stop bits are configurable; any positive baud rate can be entered) and Modbus TCP
-- Standard function codes 0x01 to 0x04 (read) and 0x05, 0x06, 0x0F and 0x10 (write), plus custom function codes with an explicit Read/Write direction
-- Editable register grid with BIN, HEX, UINT16, SINT16, UINT32, FLOAT and ASCII views. Cells that have not been read show `--`, and the panel header names the read that filled the grid (for example "Read 0x03 @ 14:02:11.532")
-- A write sends only the cells you edited, grouped into contiguous runs, one request per run. After a successful standard write (0x05, 0x06, 0x0F, 0x10) the grid is read back; custom writes and RTU broadcasts are not read back
-- RTU broadcast writes: slave ID 0 on RTU sends the frame without waiting for a reply, and Exec stays disabled until "Confirm broadcast" is ticked
-- Auto-read at a configurable interval (default 1000 ms, minimum 50 ms)
-- Link state is reported by the main process, so a dropped socket or an unplugged serial adapter shows "Connection lost" with the reason instead of staying Online
-- Input limits are checked before anything is sent: slave ID 0 to 255, function code 1 to 127, address 0 to 65535, and a count that keeps the reply or request inside one Modbus frame
-- Raw TX/RX frame log with millisecond timestamps, error rows in red, TX/RX/SYS filters, copy and clear. It keeps the latest 1000 rows
-- Light, dark and system themes (Settings, in the title bar). Address base, auto-read interval, and the last connection and request settings are restored on launch
-- Windows, macOS, and Linux builds from one codebase
+### Connections
+
+Modbus RTU over a serial port (baud rate, data bits, parity and stop bits are configurable; any positive baud rate can be entered) and Modbus TCP. The link state comes from the main process, so a dropped socket or an unplugged serial adapter shows "Connection lost" with the reason instead of staying Online, and auto-read stops.
+
+![The connection row after the server went away: Connection lost, requests disabled](docs/screenshots/connection-lost.png)
+
+### Reading
+
+Standard read codes 0x01 to 0x04, once or as auto-read at a configurable interval (default 1000 ms, minimum 50 ms). The register grid shows the values as BIN, HEX, UINT16, SINT16, UINT32, FLOAT or ASCII. Cells that have not been read show `--`, and the panel header names the read that filled the grid, for example "Read 0x03 @ 11:40:06.500".
+
+![Thirty holding registers shown as HEX, with the source of the data in the header](docs/screenshots/read-hex.png)
+
+### Writing
+
+Standard write codes 0x05, 0x06, 0x0F and 0x10. The grid becomes the write buffer: edit the cells, and Exec sends only the cells you edited, grouped into contiguous runs with one request per run. The status line counts the edits still pending. After a successful standard write the grid is read back; custom writes and RTU broadcasts are not read back.
+
+![A 0x10 write with two edited cells pending](docs/screenshots/write.png)
+
+### Custom function codes
+
+Any other function code can be sent with an explicit Read or Write direction beside the field. Exception replies are decoded and shown where you are working.
+
+![Custom function code 0x6A answered with exception 1](docs/screenshots/custom-fc.png)
+
+### RTU broadcast
+
+On RTU, slave ID 0 is the broadcast address. A write to it is sent without waiting for a reply, and Exec stays disabled until "Confirm broadcast" is ticked.
+
+![A broadcast write waiting for confirmation](docs/screenshots/rtu-broadcast.png)
+
+### Traffic log
+
+Every request and response frame with millisecond timestamps, error rows in red, SYS/TX/RX filters, copy and clear. The log keeps the latest 1000 rows.
+
+![The log with raw TX and RX frames and an exception reply](docs/screenshots/log.png)
+
+### Themes and settings
+
+Light, dark and system themes (Settings, in the title bar). The address base, the auto-read interval, and the last connection and request settings are restored on launch. Input limits are checked before anything is sent: slave ID 0 to 255, function code 1 to 127, address 0 to 65535, and a count that keeps the request or reply inside one Modbus frame. Windows, macOS and Linux builds come from one codebase.
+
+![The main window in the dark theme](docs/screenshots/theme-dark.png)
+
+All screenshots were taken against the bundled simulator (`node scripts/modbus-sim.js`), so the register values are its test pattern.
 
 ## Usage Notes
 
