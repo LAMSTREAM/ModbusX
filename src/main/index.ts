@@ -1,5 +1,6 @@
-import { app, shell, BrowserWindow, ipcMain } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, dialog, session } from 'electron'
 import { join } from 'path'
+import { pathToFileURL } from 'url'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 
 // Linux window icon. Packaged, electron-builder copies it beside the app via
@@ -9,6 +10,20 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 const iconPath = app.isPackaged
   ? join(process.resourcesPath, 'icon.png')
   : join(__dirname, '../../resources/icon.png')
+
+// The only documents the window may show: the dev server origin while developing,
+// the packaged index.html otherwise. Anything else is an unexpected navigation.
+const devRendererUrl = is.dev ? process.env['ELECTRON_RENDERER_URL'] : undefined
+const appIndexUrl = pathToFileURL(join(__dirname, '../renderer/index.html')).href
+
+function isAppUrl(url: string): boolean {
+  try {
+    if (devRendererUrl) return new URL(url).origin === new URL(devRendererUrl).origin
+    return new URL(url).href.split('#')[0] === appIndexUrl
+  } catch {
+    return false
+  }
+}
 
 function createWindow(): void {
   // Create the browser window.
@@ -45,8 +60,15 @@ function createWindow(): void {
   mainWindow.on('maximize', emitMaximized)
   mainWindow.on('unmaximize', emitMaximized)
 
+  // Never let the app window navigate away from its own document.
+  mainWindow.webContents.on('will-navigate', (e, url) => {
+    if (!isAppUrl(url)) e.preventDefault()
+  })
+
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+    // Only https links go to the system browser; any other scheme could launch
+    // an arbitrary local handler.
+    if (details.url.startsWith('https:')) shell.openExternal(details.url)
     return { action: 'deny' }
   })
 
@@ -75,8 +97,15 @@ app.whenReady().then(() => {
     optimizer.watchWindowShortcuts(window)
   })
 
-  // IPC test
-  ipcMain.on('ping', () => console.log('pong'))
+  // The app needs no device or web permissions. The grid and the log copy via
+  // the clipboard, so that one stays.
+  const allowedPermission = 'clipboard-sanitized-write'
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) =>
+    callback(permission === allowedPermission)
+  )
+  session.defaultSession.setPermissionCheckHandler(
+    (_wc, permission) => permission === allowedPermission
+  )
 
   // Window controls for the renderer-drawn title bar. Resolved from the sender
   // rather than a captured reference so they stay correct if a second window
@@ -118,6 +147,10 @@ app.on('window-all-closed', () => {
 
 // Import Modbus IPC
 const modbusIpc = import('../modbus/modbus-ipc')
+modbusIpc.catch((e) => {
+  console.error(e)
+  dialog.showErrorBox('Modbus layer failed to load', String(e?.stack ?? e))
+})
 
 // The Modbus layer holds an open serial port or socket. Release it before the
 // process exits, otherwise the OS handle stays held and the port is
