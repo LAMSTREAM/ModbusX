@@ -213,10 +213,12 @@ const LogPane: React.FC<LogPaneProps> = ({
         )}
         {visible.map((l) => (
           <div key={l.id} className="mb-1 flex gap-2">
-            <span className="min-w-[60px] text-faint">{l.time}</span>
+            {/* shrink-0: a long message must wrap, not squeeze the time into the
+                direction tag. The time is hh:mm:ss.mmm, wider than min-w alone. */}
+            <span className="min-w-[60px] shrink-0 text-faint">{l.time}</span>
             <span
               className={cn(
-                'min-w-6 font-bold',
+                'min-w-6 shrink-0 font-bold',
                 l.level === 'error' ? 'text-destructive' : DIR_TONE[l.dir]
               )}
             >
