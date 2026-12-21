@@ -195,9 +195,24 @@ const ModbusDebugger: React.FC = () => {
   // the operator's explicit confirmation; it is cleared after every attempt.
   const broadcastWrite = isWrite && rtuBroadcast
   const [broadcastConfirmed, setBroadcastConfirmed] = useState(false)
+  // `address=value` for every pending edit, sorted: what a write would send.
+  const editsKey = useMemo(
+    () =>
+      monitorData
+        ? [...monitorData.editedAddresses]
+            .sort((a, b) => a - b)
+            .map((a) => `${a}=${monitorData.values[a - monitorData.startAddr]}`)
+            .join(',')
+        : '',
+    [monitorData]
+  )
+  // A confirmation covers exactly the broadcast it was given for: any change to
+  // what would be sent (direction, slave, function code, address, count or the
+  // edits) clears it.
+  const broadcastKey = broadcastWrite ? `${fcNum}|${writeAddress}|${writeCount}|${editsKey}` : ''
   useEffect(() => {
-    if (!broadcastWrite) setBroadcastConfirmed(false)
-  }, [broadcastWrite])
+    setBroadcastConfirmed(false)
+  }, [broadcastKey])
   const writeRangeError = getWriteRangeError(fcNum, writeAddress, writeCount)
   // Polls replace the grid every tick, so cells are locked while they run.
   const cellsReadOnly = autoRead && !isWrite
@@ -691,6 +706,9 @@ const ModbusDebugger: React.FC = () => {
         const doneRuns: string[] = []
         // Main reports an RTU slave-0 write as a broadcast: sent, no reply awaited.
         let broadcastSent = false
+        // A broadcast run whose send was not confirmed: it may have reached the
+        // devices. Its edits stay pending, and no further run is sent.
+        let uncertainRun: { label: string; reason: string } | null = null
         // Clear the edit flag only where the cell still holds what was sent, so
         // an edit made while the request was in flight stays pending.
         const clearWritten = (): void =>
@@ -714,6 +732,10 @@ const ModbusDebugger: React.FC = () => {
               address: run[0],
               values: single ? payload[0] : payload
             })
+            if (result?.uncertain) {
+              uncertainRun = { label: runLabel(run), reason: result.uncertain }
+              break
+            }
             if (result?.broadcast) broadcastSent = true
           } catch (e: unknown) {
             clearWritten()
@@ -728,6 +750,17 @@ const ModbusDebugger: React.FC = () => {
           doneRuns.push(runLabel(run))
         }
         clearWritten()
+        if (uncertainRun) {
+          // Not a plain failure: the devices may have applied it. The edits
+          // stay pending so the operator decides whether to broadcast again.
+          const msg =
+            `Broadcast to ${uncertainRun.label} may have been sent and reached the devices: ${uncertainRun.reason}. ` +
+            'Its edits stay pending; Exec again only if you mean to broadcast them a second time' +
+            (doneRuns.length ? ` (sent ${doneRuns.join(', ')} first)` : '')
+          setOperationError(msg)
+          addLog('SYS', 'Broadcast may have been sent', { detail: msg, level: 'error' })
+          return
+        }
         addLog(
           'SYS',
           broadcastSent
@@ -824,13 +857,7 @@ const ModbusDebugger: React.FC = () => {
       fc: fcNum,
       address: writeAddress,
       count: writeCount,
-      edits:
-        isWrite && monitorData
-          ? [...monitorData.editedAddresses]
-              .sort((a, b) => a - b)
-              .map((a) => `${a}=${monitorData.values[a - monitorData.startAddr]}`)
-              .join(',')
-          : ''
+      edits: isWrite ? editsKey : ''
     })
   })
 

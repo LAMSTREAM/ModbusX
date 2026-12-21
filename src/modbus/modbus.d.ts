@@ -49,6 +49,12 @@ export interface ModbusWriteResult {
    * none answers. It was sent, and no reply was awaited.
    */
   broadcast: boolean
+  /**
+   * Broadcasts only: set when the frame was handed to the port but its
+   * transmission was not confirmed, so it may have reached the devices. Holds
+   * why it was not confirmed. Absent when the broadcast was confirmed sent.
+   */
+  uncertain?: string
 }
 
 export interface ModbusRawLog {

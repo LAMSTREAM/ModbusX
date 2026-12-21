@@ -380,27 +380,54 @@ export function rawTransaction(
 }
 
 /**
+ * The frame was handed to the port but its transmission was not confirmed (an
+ * error or no confirmation in time). It may have reached the bus, so the
+ * caller must not report it as not sent.
+ */
+export class FrameMayHaveBeenSentError extends Error {}
+
+/**
  * Send one RTU frame and expect no reply: a broadcast (slave 0), which no
  * device answers. Resolves once the frame has been handed to the port and,
- * where the stream supports it, transmitted (`drain`).
+ * where the stream supports it, transmitted (`drain`). A failure before the
+ * frame reached the stream is a plain `Error`; any failure after it, including
+ * no confirmation within `sendTimeoutMs`, is a `FrameMayHaveBeenSentError`.
  */
 export function rawSendRtu(
   stream: ByteStream,
-  options: Pick<RawTransactionOptions, 'slaveId' | 'functionCode' | 'body'>
+  options: Pick<RawTransactionOptions, 'slaveId' | 'functionCode' | 'body'>,
+  sendTimeoutMs: number
 ): Promise<void> {
   const frame = rtuFrame(options.slaveId, options.functionCode, options.body)
   const drainable = stream as ByteStream & { drain?: (cb: (err?: Error | null) => void) => void }
   return new Promise<void>((resolve, reject) => {
-    const failed = (err: unknown): void =>
-      reject(new Error(`Failed to write request: ${(err as Error)?.message ?? String(err)}`))
+    let settled = false
+    const settle = (err?: Error): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (err) reject(err)
+      else resolve()
+    }
+    const mayHaveBeenSent = (err: unknown): void =>
+      settle(new FrameMayHaveBeenSentError((err as Error)?.message ?? String(err)))
+    // Armed before the write, so a callback that fires synchronously clears it.
+    const timer = setTimeout(
+      () =>
+        mayHaveBeenSent(
+          new Error(`the port did not confirm transmission within ${sendTimeoutMs} ms`)
+        ),
+      sendTimeoutMs
+    )
     try {
       stream.write(frame, (err) => {
-        if (err) return failed(err)
-        if (typeof drainable.drain !== 'function') return resolve()
-        drainable.drain((drainErr) => (drainErr ? failed(drainErr) : resolve()))
+        if (err) return mayHaveBeenSent(err)
+        if (typeof drainable.drain !== 'function') return settle()
+        drainable.drain((drainErr) => (drainErr ? mayHaveBeenSent(drainErr) : settle()))
       })
     } catch (err) {
-      failed(err)
+      // Thrown before the stream took the frame: nothing was sent.
+      settle(new Error(`Failed to write request: ${(err as Error)?.message ?? String(err)}`))
     }
   })
 }

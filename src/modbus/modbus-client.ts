@@ -11,6 +11,7 @@ import {
 import {
   ByteStream,
   defaultIdleGap,
+  FrameMayHaveBeenSentError,
   rawSendRtu,
   rawTransaction,
   RawTransactionResult
@@ -47,6 +48,11 @@ const CLOSE_GRACE_MS = 2000
  * delay at 100-200 ms; the upper end is used.
  */
 const BROADCAST_TURNAROUND_MS = 200
+/**
+ * Added to a broadcast frame's wire time to bound its send: covers the OS and
+ * USB-serial adapter latency before the port confirms transmission.
+ */
+const BROADCAST_SEND_MARGIN_MS = 1000
 const DEFAULT_TIMEOUT_MS = 1000
 /**
  * Floor for opening a link. The response timeout can be far shorter than a
@@ -86,6 +92,10 @@ export class ModbusClient {
   private slaveId = 1
   private timeout = DEFAULT_TIMEOUT_MS
   private idleGapMs = defaultIdleGap()
+  /** Serial line of the RTU link, for a broadcast's wire time. */
+  private baudRate = 9600
+  /** Bits per character on the wire: start + data + parity + stop. */
+  private charBits = 10
   private state: ModbusConnectionState = { state: 'disconnected' }
   private stateListener: ((state: ModbusConnectionState) => void) | null = null
   /** Removes the loss listeners attached to a connected client. */
@@ -199,11 +209,14 @@ export class ModbusClient {
         } else {
           if (!options.serialPort) throw new Error('RTU mode requires serialPort')
           const baudRate = options.baudRate || 9600
+          const dataBits = options.dataBits || 8
+          const parity = options.parity || 'none'
+          const stopBits = options.stopBits || 1
           const opening = newClient.connectRTUBuffered(options.serialPort, {
             baudRate,
-            dataBits: options.dataBits || 8,
-            parity: options.parity || 'none',
-            stopBits: options.stopBits || 1
+            dataBits,
+            parity,
+            stopBits
           })
           // A hung open must not hold the mutex forever. If the open completes
           // after the deadline, close it, or the OS keeps the port and every
@@ -225,6 +238,8 @@ export class ModbusClient {
             }
           )
           this.idleGapMs = defaultIdleGap(baudRate)
+          this.baudRate = baudRate
+          this.charBits = 1 + dataBits + (parity === 'none' ? 0 : 1) + stopBits
         }
 
         this.slaveId = slaveId
@@ -303,8 +318,8 @@ export class ModbusClient {
       const client = this.requireClient()
 
       if (this.mode === 'RTU' && this.slaveId === 0) {
-        await this.broadcast(client, params)
-        return { broadcast: true }
+        const uncertain = await this.broadcast(client, params)
+        return uncertain ? { broadcast: true, uncertain } : { broadcast: true }
       }
 
       if (!STANDARD_WRITE_CODES.includes(params.functionCode)) {
@@ -337,8 +352,17 @@ export class ModbusClient {
    * timeout and report a failure, so the frame is built and sent here, with no
    * reply awaited. The bus is then left quiet for a turnaround delay so the
    * devices can finish before the next request.
+   *
+   * The send is bounded by the frame's wire time at the connected baud rate
+   * plus a margin, not by the response timeout: at low baud a long frame takes
+   * seconds to transmit. A failure after the frame was handed to the port is
+   * not thrown, because the frame may have reached the devices; its reason is
+   * returned instead. Returns undefined when the send was confirmed.
    */
-  private async broadcast(client: ModbusRTU, params: ModbusWriteParams): Promise<void> {
+  private async broadcast(
+    client: ModbusRTU,
+    params: ModbusWriteParams
+  ): Promise<string | undefined> {
     const stream = this.getStream(client)
     if (!stream) {
       throw new Error(
@@ -371,13 +395,20 @@ export class ModbusClient {
     } else {
       body = Buffer.from(this.createCustomWritePayload(address, values as number[]))
     }
+    // The RTU frame adds the slave byte, the function code and a 2-byte CRC.
+    const frameBytes = body.length + 4
+    const wireMs = Math.ceil((frameBytes * this.charBits * 1000) / this.baudRate)
+    const sendTimeoutMs = wireMs + BROADCAST_SEND_MARGIN_MS
+    let uncertain: string | undefined
     try {
-      await withTimeout(
-        rawSendRtu(stream, { slaveId: 0, functionCode: fc, body }),
-        this.timeout,
-        `Timed out after ${this.timeout}ms sending the broadcast frame`
-      )
+      try {
+        await rawSendRtu(stream, { slaveId: 0, functionCode: fc, body }, sendTimeoutMs)
+      } catch (err) {
+        if (!(err instanceof FrameMayHaveBeenSentError)) throw err
+        uncertain = `${err.message} (${frameBytes} bytes, ${wireMs} ms on the wire at ${this.baudRate} baud)`
+      }
       await new Promise((resolve) => setTimeout(resolve, BROADCAST_TURNAROUND_MS))
+      return uncertain
     } finally {
       // An adapter echo of the frame must not be parsed by the next request.
       this.resetPortBuffer(client)
