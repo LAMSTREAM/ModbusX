@@ -143,7 +143,7 @@ const AppSettings: React.FC<AppSettingsProps> = ({
               }}
               onBlur={() => setBaseValue(String(addrBase))}
             />
-            <p id={`${id}-base-help`} className="mt-2 text-[11px] text-muted-foreground">
+            <p id={`${id}-base-help`} className="mt-1 text-[11px] text-muted-foreground">
               Display address that maps to wire address 0. Use 0 for protocol addresses, or 1 for
               one-based addressing.
             </p>
