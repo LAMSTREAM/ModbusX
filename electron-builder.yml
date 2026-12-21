@@ -17,6 +17,16 @@ files:
   - package.json
   - LICENSE
   - '!**/*.map'
+  # @serialport/bindings-cpp loads a prebuilt .node through node-gyp-build,
+  # which picks prebuilds/<platform>-<arch>/ at runtime, so its C++ sources and
+  # every other platform's prebuilds are dead weight. The last pattern keeps
+  # only the folder whose name matches the platform being built and contains
+  # its arch (win32-x64, linux-x64, darwin-x64+arm64 for either mac arch).
+  # This must stay a top-level pattern: a `files` key under win/mac/linux
+  # replaces this whole list instead of adding to it, which drops the allowlist
+  # above and packs the entire repo.
+  - '!**/node_modules/@serialport/bindings-cpp/src/**'
+  - '!**/node_modules/@serialport/bindings-cpp/prebuilds/!(${platform}-*${arch}*)/**'
 # BrowserWindow's `icon` is read by native code that cannot see inside an asar,
 # so the Linux window icon must exist as a real file on disk. asarUnpack globs
 # proved unreliable here (the entry stayed packed), so the icon is copied out
