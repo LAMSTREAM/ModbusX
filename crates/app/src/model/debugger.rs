@@ -607,7 +607,7 @@ impl Debugger {
             if let (Some(addr), Some(count)) = range
                 && addr >= 0
                 && (1..=2000).contains(&count)
-                && addr + count <= 0x10000
+                && addr.checked_add(count).is_some_and(|end| end <= 0x10000)
             {
                 let (addr, count) = (addr as u32, count as u32);
                 let keep = self
@@ -1148,8 +1148,11 @@ impl Debugger {
 
     /// The answer to an [`Effect::Write`]: the next run, the read-back, or nothing.
     pub fn on_write_result(&mut self, result: modbus_core::Result<WriteOutcome>) -> Option<Effect> {
-        let Some(Busy::Write(mut job)) = self.busy.take() else {
+        if !matches!(self.busy, Some(Busy::Write(_))) {
             return None;
+        }
+        let Some(Busy::Write(mut job)) = self.busy.take() else {
+            unreachable!("checked above");
         };
         let outcome = match result {
             Ok(outcome) => outcome,
@@ -1208,7 +1211,12 @@ impl Debugger {
         self.operation_error = None;
         // Read back with the matching read code; a broadcast has no device to
         // read from, and custom codes are not read back (dbg.tsx:797-820).
-        if self.connected() && !job.broadcast_sent && WRITE_CODES.contains(&job.fc) {
+        if self.connected()
+            && !self.disconnecting
+            && job.epoch == self.epoch
+            && !job.broadcast_sent
+            && WRITE_CODES.contains(&job.fc)
+        {
             let fc = if COIL_CODES.contains(&job.fc) { 1 } else { 3 };
             self.busy = Some(Busy::ReadBack {
                 epoch: job.epoch,
@@ -2004,6 +2012,99 @@ mod tests {
     }
 
     // Supporting behaviour ------------------------------------------------------
+
+    #[test]
+    fn oversized_address_leaves_the_grid_alone() {
+        let mut d = holding("0", "2");
+        d.update(|f| f.address = "99999999999999999999".into());
+        assert_eq!(d.grid().unwrap().start, 0);
+        assert!(d.request_invalid());
+        let mut d = holding("0", "2");
+        d.toggle_addr_format();
+        d.update(|f| f.address = "FFFFFFFFFFFFFFFFFFFF".into());
+        assert_eq!(d.grid().unwrap().start, 0);
+        d.update(|f| f.address = "0x7FFFFFFFFFFFFFFF".into());
+        assert_eq!(d.grid().unwrap().start, 0);
+        assert_eq!(d.exec(), None);
+        assert!(d.operation_error.is_some());
+    }
+
+    #[test]
+    fn successful_reply_after_disconnect_is_ignored() {
+        let mut d = holding("0", "2");
+        read_request(d.exec());
+        assert_eq!(d.toggle_connection(), Some(Effect::Disconnect));
+        assert_eq!(d.on_read_result(regs(&[1, 2])), None);
+        assert_eq!(values(&d), vec![None, None]);
+        assert!(!has_log(&d, "Read 2 items from 0"));
+        assert!(!d.sending());
+    }
+
+    #[test]
+    fn slave_or_custom_fc_change_during_a_read_keeps_the_cleared_grid() {
+        let mut d = holding("0", "2");
+        read_request(d.exec());
+        d.update(|f| f.settings.slave_id = Some(2));
+        d.on_read_result(regs(&[1, 2]));
+        assert_eq!(values(&d), vec![None, None], "stale reply not applied");
+
+        let mut d = holding("0", "2");
+        d.update(|f| {
+            f.custom_fc_mode = true;
+            f.custom_fc_value = "0x41".into();
+        });
+        read_request(d.exec());
+        d.update(|f| f.custom_fc_value = "0x42".into());
+        d.on_read_result(regs(&[1, 2]));
+        assert_eq!(values(&d), vec![None, None]);
+        assert!(d.grid().unwrap().source.is_none());
+    }
+
+    #[test]
+    fn disconnect_during_a_multi_run_write_or_read_back() {
+        let mut d = holding("0", "10");
+        set_fc(&mut d, "16");
+        d.edit_cell(0, "1");
+        d.edit_cell(5, "2");
+        write_request(d.exec());
+        assert_eq!(d.toggle_connection(), Some(Effect::Disconnect));
+        // The first run's reply arrives; the second run still goes to the
+        // client (as in the TS), which fails it as cancelled.
+        let second = write_request(d.on_write_result(ok_write()));
+        assert_eq!(second.address, 5);
+        assert_eq!(d.on_write_result(Err(Error::Cancelled)), None);
+        assert_eq!(edited(&d), vec![5]);
+        assert!(!d.sending());
+
+        // The last run completes while disconnecting: no read-back.
+        let mut d = holding("0", "10");
+        set_fc(&mut d, "16");
+        d.edit_cell(0, "1");
+        write_request(d.exec());
+        d.toggle_connection();
+        assert_eq!(d.on_write_result(ok_write()), None);
+        assert!(!d.sending());
+
+        // Disconnect during the read-back: its reply is ignored.
+        let mut d = holding("0", "2");
+        set_fc(&mut d, "16");
+        d.edit_cell(0, "1");
+        write_request(d.exec());
+        read_request(d.on_write_result(ok_write()));
+        d.toggle_connection();
+        d.on_read_result(regs(&[9, 9]));
+        assert_eq!(values(&d), vec![Some(1), None]);
+        assert_eq!(d.operation_error, None);
+        assert!(!d.sending());
+    }
+
+    #[test]
+    fn unexpected_write_result_leaves_busy_alone() {
+        let mut d = holding("0", "2");
+        read_request(d.exec());
+        assert_eq!(d.on_write_result(ok_write()), None);
+        assert!(d.sending(), "the read is still in flight");
+    }
 
     #[test]
     fn read_replaces_grid_discards_edits_and_sets_source() {

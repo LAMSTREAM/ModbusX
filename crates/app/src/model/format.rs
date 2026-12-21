@@ -337,14 +337,47 @@ fn format_float32(x: f32) -> String {
     let wide = f64::from(x);
     let mut n = wide;
     for p in 1..=9 {
-        n = format!("{:.*e}", p - 1, wide)
-            .parse()
-            .expect("formatted float parses");
+        n = to_precision(wide, p);
         if n as f32 == x {
             break;
         }
     }
     js_number(n)
+}
+
+/// `Number(x.toPrecision(p))`: `p` significant digits, a decimal tie rounded
+/// away from zero as JavaScript does (Rust's `{:.*e}` rounds ties to even).
+fn to_precision(x: f64, p: usize) -> f64 {
+    // An f32 widened to f64 has at most 112 significant digits, so this
+    // expansion is exact.
+    let exact = format!("{:.150e}", x.abs());
+    let (mantissa, exp) = exact.split_once('e').expect("LowerExp has an exponent");
+    let mut exp: i32 = exp.parse().expect("LowerExp exponent is an integer");
+    let digits: Vec<u8> = mantissa.bytes().filter(u8::is_ascii_digit).collect();
+    let mut kept = digits[..p].to_vec();
+    if digits[p] >= b'5' {
+        let mut i = p;
+        loop {
+            if i == 0 {
+                kept.insert(0, b'1');
+                kept.pop();
+                exp += 1;
+                break;
+            }
+            i -= 1;
+            if kept[i] == b'9' {
+                kept[i] = b'0';
+            } else {
+                kept[i] += 1;
+                break;
+            }
+        }
+    }
+    let digits = String::from_utf8(kept).expect("ASCII digits");
+    let n: f64 = format!("{digits}e{}", exp - (p as i32 - 1))
+        .parse()
+        .expect("digits parse");
+    if x < 0.0 { -n } else { n }
 }
 
 /// A cell's text (`fmt.ts:207`). `next` is the following register, needed by
@@ -559,6 +592,14 @@ mod tests {
             (Some(0x3dfc), Some(0xd6e9), Float, "0.12345678"),
             (Some(0x3dfc), Some(0xd6ea), Float, "0.12345679"),
             (Some(0x3727), Some(0xc5ac), Float, "0.00001"),
+            // Decimal ties round away from zero, as JS toPrecision does.
+            (Some(0x4a00), Some(0x0001), Float, "2097152.3"),
+            (Some(0xca00), Some(0x0001), Float, "-2097152.3"),
+            (Some(0x4a7f), Some(0xffff), Float, "4194303.8"),
+            (Some(0x3dcc), Some(0xcccd), Float, "0.1"),
+            (Some(0x33d6), Some(0xbf95), Float, "1e-7"),
+            (Some(0x3fc0), Some(0x0000), Float, "1.5"),
+            (Some(0x47f1), Some(0x2065), Float, "123456.79"),
             (Some(0x4148), Some(0x0000), Ascii, "AH"),
             (Some(0x4100), None, Ascii, "A\u{2219}"),
             (Some(0x7f20), None, Ascii, "\u{2219} "),
