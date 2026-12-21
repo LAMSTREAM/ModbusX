@@ -88,6 +88,32 @@ interface LogExtra {
 
 const RTU_BROADCAST_READ = 'Slave ID 0 is the RTU broadcast address; devices do not reply to reads'
 
+/**
+ * What an Exec press means, captured when the press is queued behind a poll.
+ * The queued press runs only if this is unchanged when the poll ends, so a
+ * press made in Read can never turn into a write (or into a different write).
+ */
+interface ExecIntent {
+  write: boolean
+  fc: number
+  address: number
+  count: number
+  /** Writes only: `address=value` for every pending edit, sorted. */
+  edits: string
+}
+
+/** Why a queued Exec no longer means what it meant when queued, or null. */
+const intentChange = (was: ExecIntent, now: ExecIntent): string | null => {
+  const dir = (w: boolean): string => (w ? 'Write' : 'Read')
+  if (was.write !== now.write)
+    return `direction changed from ${dir(was.write)} to ${dir(now.write)}`
+  if (!Object.is(was.fc, now.fc)) return 'function code changed'
+  if (!Object.is(was.address, now.address)) return 'address changed'
+  if (!Object.is(was.count, now.count)) return 'count changed'
+  if (was.edits !== now.edits) return 'edited cells changed'
+  return null
+}
+
 // --- Main Component ---
 const ModbusDebugger: React.FC = () => {
   // Read once on mount; loadConfig parses and validates the whole saved config.
@@ -147,8 +173,16 @@ const ModbusDebugger: React.FC = () => {
   // Bumped on every disconnect; a read that started before it is discarded.
   const linkEpochRef = useRef(0)
   const pollInFlightRef = useRef(false)
-  const execQueuedRef = useRef(false)
+  // The intent of the queued Exec press, or null when nothing is queued.
+  const execQueuedRef = useRef<ExecIntent | null>(null)
   const mainActionRef = useRef<() => void>(() => {})
+  const execIntentRef = useRef<() => ExecIntent>(() => ({
+    write: false,
+    fc: NaN,
+    address: NaN,
+    count: NaN,
+    edits: ''
+  }))
 
   const effectiveFc = customFcMode ? customFcValue : standardFc
   const fcNum = parseFC(effectiveFc)
@@ -487,7 +521,7 @@ const ModbusDebugger: React.FC = () => {
       if (disconnectingRef.current) return
       disconnectingRef.current = true
       linkEpochRef.current++
-      execQueuedRef.current = false
+      execQueuedRef.current = null
       setExecQueued(false)
       setAutoRead(false)
       setDisconnecting(true)
@@ -588,11 +622,14 @@ const ModbusDebugger: React.FC = () => {
       busyRef.current = false
       pollInFlightRef.current = false
       if (!silent) setSending(false)
-      if (execQueuedRef.current) {
-        execQueuedRef.current = false
+      const queued = execQueuedRef.current
+      if (queued) {
+        execQueuedRef.current = null
         setExecQueued(false)
-        // The latest render's action: whatever Exec means now.
-        mainActionRef.current()
+        // Run the press only if Exec still means what it meant when pressed.
+        const changed = intentChange(queued, execIntentRef.current())
+        if (changed) addLog('SYS', `Queued Exec dropped: ${changed} while it waited; nothing sent`)
+        else mainActionRef.current()
       }
     }
   }
@@ -728,7 +765,7 @@ const ModbusDebugger: React.FC = () => {
       // A silent poll is in flight: run this press as soon as it finishes
       // (latest press wins) instead of dropping it.
       if (pollInFlightRef.current) {
-        execQueuedRef.current = true
+        execQueuedRef.current = execIntentRef.current()
         setExecQueued(true)
       }
       return
@@ -744,6 +781,19 @@ const ModbusDebugger: React.FC = () => {
 
   useEffect(() => {
     mainActionRef.current = handleMainAction
+    execIntentRef.current = () => ({
+      write: isWrite,
+      fc: fcNum,
+      address: writeAddress,
+      count: writeCount,
+      edits:
+        isWrite && monitorData
+          ? [...monitorData.editedAddresses]
+              .sort((a, b) => a - b)
+              .map((a) => `${a}=${monitorData.values[a - monitorData.startAddr]}`)
+              .join(',')
+          : ''
+    })
   })
 
   const toggleAddrFormat = () => {
