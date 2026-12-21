@@ -1,20 +1,25 @@
 # ModbusX
 
-ModbusX is a cross-platform desktop application framework built with Electron, React, and TypeScript. It is designed to help developers quickly create applications related to Modbus communication, device monitoring, or data visualization. The current repository provides a clean and extendable structure with preconfigured development and build workflows.
-
-This project is suitable for creating tools such as Modbus TCP/RTU configuration apps, device dashboards, analysis utilities, or general desktop applications based on Electron.
+ModbusX is a cross-platform desktop debugger for Modbus devices, built with Electron, React, and TypeScript. It talks to devices over serial (Modbus RTU) and network (Modbus TCP) links: configure a connection, send read and write requests, inspect the results in an editable register grid, and watch the raw frames on the wire.
 
 ---
 
 ## Features
 
-- Electron + React integration for building modern desktop apps
-- Fully typed codebase powered by TypeScript
-- Cross-platform support for Windows, macOS, and Linux
-- Clear folder structure for easy expansion
-- Build pipelines ready for packaging and distribution
+- Modbus RTU over a serial port (baud rate, data bits, parity and stop bits are configurable) and Modbus TCP
+- Standard function codes 0x01 to 0x06, 0x0F and 0x10, plus custom function codes with an explicit Read/Write direction
+- Editable register grid with BIN, HEX, UINT16, SINT16, UINT32, FLOAT and ASCII views; only the cells you edit are written
+- Auto-read at a configurable interval (default 1000 ms, minimum 50 ms)
+- Raw TX/RX frame log with copy and clear
+- Connection state pushed from the main process, so a dropped link is shown as lost rather than online
+- Light, dark and system themes; the last settings are restored on launch
+- Windows, macOS, and Linux builds from one codebase
 
-Future extensions may include Modbus RTU/TCP functionality, data visualization modules, device management logic, and more.
+## Usage Notes
+
+- Requests are never retried. Every failure (timeout, exception reply, malformed frame, lost link) is shown in the log exactly as it happened, which is what a debugger should do.
+- Cells that were not read show `--`. Changing the slave ID or the address table (coils, discrete inputs, holding or input registers) clears the grid back to `--`.
+- No device at hand? `node scripts/modbus-sim.js` starts a local Modbus TCP slave on `127.0.0.1:5502`; connect to it in TCP mode.
 
 ---
 
@@ -62,14 +67,29 @@ Gatekeeper on first launch.
 
 ```
 .
-├── .github/               GitHub Actions workflows
-├── .vscode/               Editor configuration
-├── build/                 Packaging inputs (icons/, entitlements)
-├── src/                   Source code (Electron + React)
-├── package.json           Project configuration
-├── tsconfig.json          TypeScript configuration
-├── electron-builder.yml   Packaging configuration
-└── README.md              Project documentation
+├── .github/                 GitHub Actions workflows (CI and release)
+├── .vscode/                 Editor configuration
+├── build/                   Packaging inputs (icons/, entitlements)
+├── resources/               Runtime icon copied next to the packaged app
+├── scripts/                 Simulator (modbus-sim.js) and verification tools
+├── src/                     Source code (main, preload, modbus, renderer)
+├── .editorconfig            Editor defaults
+├── .node-version            Node version used by CI
+├── .npmrc                   pnpm/npm settings
+├── .prettierignore          Prettier exclusions
+├── .prettierrc.yaml         Prettier configuration
+├── components.json          shadcn/ui configuration
+├── DESIGN.md                UI design notes
+├── electron-builder.yml     Packaging configuration
+├── electron.vite.config.ts  Build configuration
+├── eslint.config.mjs        ESLint configuration
+├── LICENSE                  MIT licence
+├── package.json             Project configuration
+├── pnpm-lock.yaml           Dependency lockfile
+├── tsconfig.json            TypeScript solution file
+├── tsconfig.node.json       TypeScript project for main, preload and modbus
+├── tsconfig.web.json        TypeScript project for the renderer
+└── README.md                Project documentation
 ```
 
 ---
