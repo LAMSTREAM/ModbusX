@@ -59,8 +59,14 @@ export interface CommandBarProps {
   onMainAction: () => void
 }
 
-const JOIN_LEFT = 'rounded-r-none border-r-0'
+// A field joined to the button on its right. It drops its right border, so the
+// button's left border is the seam: JOIN_INVALID colours that seam when the field
+// is in error. focus-visible:z-10 lifts the focus ring above the button.
+const JOIN_LEFT = 'rounded-r-none border-r-0 focus-visible:z-10'
 const JOIN_RIGHT = 'rounded-l-none'
+// The dark: twin is needed: the outline Button ships dark:border-input (Rule 1 in
+// lib/ui-density.ts).
+const JOIN_INVALID = cn('border-l-destructive dark:border-l-destructive')
 
 // 13px like the Std/Custom and DEC/HEX buttons beside it: CONTROL_QUIET's
 // md:text-[13px] outranks their text-[11px], so 13px is what those render.
@@ -216,7 +222,8 @@ const CommandBar: React.FC<CommandBarProps> = ({
               className={cn(
                 CONTROL_QUIET,
                 'w-16 shrink-0 px-0 text-[11px] font-semibold',
-                JOIN_RIGHT
+                JOIN_RIGHT,
+                fcError && JOIN_INVALID
               )}
             >
               {customFcMode ? 'Custom' : 'Std'}
@@ -251,7 +258,7 @@ const CommandBar: React.FC<CommandBarProps> = ({
               id="request-address"
               stepperLabel="address"
               radix={addrFormat === 'HEX' ? 16 : 10}
-              containerClassName="flex-1"
+              containerClassName="flex-1 has-focus-visible:z-10"
               min={addrBase}
               max={addrBase + 0xffff}
               aria-invalid={Boolean(addrError)}
@@ -275,7 +282,8 @@ const CommandBar: React.FC<CommandBarProps> = ({
               className={cn(
                 CONTROL_QUIET,
                 'w-12 shrink-0 px-0 text-[11px] font-semibold',
-                JOIN_RIGHT
+                JOIN_RIGHT,
+                addrError && JOIN_INVALID
               )}
             >
               {addrFormat}
