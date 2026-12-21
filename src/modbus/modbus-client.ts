@@ -118,7 +118,7 @@ export class ModbusClient {
         const body = Buffer.alloc(4)
         body.writeUInt16BE(params.address, 0)
         body.writeUInt16BE(params.count, 2)
-        const { pdu } = await this.rawRequest(client, params.functionCode, body)
+        const { pdu } = await this.rawRequest(client, params.functionCode, body, 'registers')
         return decodeRegisterPdu(pdu)
       }
 
@@ -180,7 +180,8 @@ export class ModbusClient {
   private async rawRequest(
     client: ModbusRTU,
     functionCode: number,
-    body: Uint8Array
+    body: Uint8Array,
+    expect?: 'registers'
   ): Promise<RawTransactionResult> {
     const stream = this.getStream(client)
     if (!stream) {
@@ -196,7 +197,8 @@ export class ModbusClient {
         functionCode,
         body,
         timeout: this.timeout,
-        idleGapMs: this.idleGapMs
+        idleGapMs: this.idleGapMs,
+        expect
       })
     } finally {
       // Our reply also landed in the library's own receive buffer. Clear it so
@@ -424,11 +426,18 @@ function errorMessage(err: unknown): string {
 /** Decodes a `[fc][byteCount][data...]` reply into unsigned 16-bit registers. */
 function decodeRegisterPdu(pdu: Uint8Array): number[] {
   const buf = Buffer.from(pdu)
-  if (buf.length < 2) return []
+  if (buf.length < 2) throw new Error('Malformed reply: no byte count')
   const byteCount = buf.readUInt8(1)
-  const payload = buf.subarray(2, 2 + Math.min(byteCount, buf.length - 2))
+  if (byteCount % 2 !== 0) {
+    throw new Error(`Malformed reply: odd byte count ${byteCount} for 16-bit registers`)
+  }
+  if (byteCount > buf.length - 2) {
+    throw new Error(
+      `Malformed reply: byte count ${byteCount} exceeds the ${buf.length - 2} data bytes received`
+    )
+  }
   const values: number[] = []
-  for (let i = 0; i + 1 < payload.length; i += 2) values.push(payload.readUInt16BE(i))
+  for (let i = 0; i < byteCount; i += 2) values.push(buf.readUInt16BE(2 + i))
   return values
 }
 

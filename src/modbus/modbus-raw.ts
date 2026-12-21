@@ -33,6 +33,12 @@ export interface RawTransactionOptions {
    * CRC-valid frame, so a well-formed reply still returns promptly.
    */
   idleGapMs?: number
+  /**
+   * `'registers'`: the reply is `[slave][fc][byteCount][data][crc]` and, over
+   * RTU, must be exactly that long. Without it (custom writes) the reply shape
+   * is device-defined and the shortest CRC-valid frame is accepted.
+   */
+  expect?: 'registers'
 }
 
 export interface RawTransactionResult {
@@ -121,9 +127,11 @@ function tcpFrame(
 
 /** A duplex stream: a `SerialPort` or a `net.Socket`. */
 export interface ByteStream {
-  write(chunk: Buffer): boolean
+  write(chunk: Buffer, callback?: (err?: Error | null) => void): boolean
   on(event: 'data', listener: (chunk: Buffer) => void): unknown
+  on(event: 'close', listener: () => void): unknown
   removeListener(event: 'data', listener: (chunk: Buffer) => void): unknown
+  removeListener(event: 'close', listener: () => void): unknown
 }
 
 let nextTransactionId = 1
@@ -139,7 +147,7 @@ export function rawTransaction(
   mode: ModbusMode,
   options: RawTransactionOptions
 ): Promise<RawTransactionResult> {
-  const { slaveId, functionCode, body, timeout } = options
+  const { slaveId, functionCode, body, timeout, expect } = options
   const idleGap = options.idleGapMs ?? 30
 
   const transactionId = nextTransactionId++ & 0xffff
@@ -153,10 +161,14 @@ export function rawTransaction(
     let settled = false
     let idleTimer: NodeJS.Timeout | null = null
 
+    // RTU only: whether a leading adapter echo of the request was looked for.
+    let echoChecked = mode === 'TCP'
+
     const cleanup = (): void => {
       if (idleTimer) clearTimeout(idleTimer)
       clearTimeout(timeoutTimer)
       stream.removeListener('data', onData)
+      stream.removeListener('close', onClose)
     }
 
     const fail = (err: Error): void => {
@@ -176,44 +188,100 @@ export function rawTransaction(
     // Interpret whatever we have. Returns true when the reply is complete.
     const tryParse = (final: boolean): boolean => {
       if (mode === 'TCP') {
-        if (buffer.length < MBAP_LENGTH + 2) return false
-        const declared = buffer.readUInt16BE(4)
-        const total = MBAP_LENGTH + declared
-        if (buffer.length < total) return false
-        const raw = buffer.subarray(0, total)
-        const pdu = raw.subarray(MBAP_LENGTH + 1) // strip MBAP + unit id
-        const fc = pdu.readUInt8(0)
-        if (fc & 0x80) {
-          fail(new ModbusExceptionError(functionCode, pdu.readUInt8(1)))
+        for (;;) {
+          if (buffer.length < MBAP_LENGTH) return false
+          if (buffer.readUInt16BE(2) !== 0) {
+            fail(malformed(`protocol id ${buffer.readUInt16BE(2)}`))
+            return true
+          }
+          // Length covers unit id + PDU: at least unit + fc.
+          const declared = buffer.readUInt16BE(4)
+          if (declared < 2) {
+            fail(malformed(`MBAP length ${declared}`))
+            return true
+          }
+          const total = MBAP_LENGTH + declared
+          if (buffer.length < total) return false
+          const raw = buffer.subarray(0, total)
+          if (raw.readUInt16BE(0) !== transactionId) {
+            // A late reply to an earlier request: drop it and keep waiting.
+            buffer = buffer.subarray(total)
+            continue
+          }
+          const pdu = raw.subarray(MBAP_LENGTH + 1) // strip MBAP + unit id
+          const fc = pdu.readUInt8(0)
+          if ((fc & 0x7f) !== (functionCode & 0x7f)) {
+            fail(malformed(`function code 0x${fc.toString(16).toUpperCase()} in reply`))
+            return true
+          }
+          if (fc & 0x80) {
+            if (pdu.length < 2) fail(malformed('exception reply without an exception code'))
+            else fail(new ModbusExceptionError(functionCode, pdu.readUInt8(1)))
+            return true
+          }
+          succeed(raw, pdu)
           return true
         }
-        succeed(raw, pdu)
-        return true
       }
 
       // --- RTU ---
-      if (buffer.length < RTU_EXCEPTION_LENGTH) return false
-
-      // Exception replies are a fixed 5 bytes; check that shape first so a
-      // rejection does not have to wait out the idle gap.
-      const excCandidate = buffer.subarray(0, RTU_EXCEPTION_LENGTH)
-      if (
-        excCandidate.readUInt8(1) === ((functionCode & 0xff) | 0x80) &&
-        rtuCrcValid(excCandidate)
-      ) {
-        fail(new ModbusExceptionError(functionCode, excCandidate.readUInt8(2)))
-        return true
+      // An RS-485 adapter with local echo returns the request itself first.
+      // It is CRC-valid with the right slave and FC, so drop an exact copy.
+      if (!echoChecked) {
+        if (buffer.length < request.length && request.subarray(0, buffer.length).equals(buffer)) {
+          if (!final) return false
+        } else {
+          if (buffer.subarray(0, request.length).equals(request)) {
+            buffer = buffer.subarray(request.length)
+          }
+          echoChecked = true
+        }
       }
 
-      // A complete positive reply is the shortest CRC-valid prefix. Checking
-      // prefixes (rather than only the whole buffer) tolerates trailing noise
-      // and back-to-back frames.
-      for (let len = RTU_EXCEPTION_LENGTH; len <= buffer.length; len++) {
-        const candidate = buffer.subarray(0, len)
-        if (candidate.readUInt8(1) !== (functionCode & 0xff)) break
-        if (rtuCrcValid(candidate)) {
-          succeed(candidate, candidate.subarray(1, candidate.length - 2))
+      const fcByte = functionCode & 0xff
+      if (buffer.length >= RTU_EXCEPTION_LENGTH) {
+        // Exception replies are a fixed 5 bytes; check that shape first so a
+        // rejection does not have to wait out the idle gap.
+        const excCandidate = buffer.subarray(0, RTU_EXCEPTION_LENGTH)
+        if (
+          excCandidate.readUInt8(0) === (slaveId & 0xff) &&
+          excCandidate.readUInt8(1) === (fcByte | 0x80) &&
+          rtuCrcValid(excCandidate)
+        ) {
+          fail(new ModbusExceptionError(functionCode, excCandidate.readUInt8(2)))
           return true
+        }
+      }
+
+      const fromSlave =
+        buffer.length >= 2 &&
+        buffer.readUInt8(0) === (slaveId & 0xff) &&
+        buffer.readUInt8(1) === fcByte
+
+      if (expect === 'registers') {
+        // Register replies state their own length: slave + fc + count + data + CRC.
+        if (fromSlave && buffer.length >= 3) {
+          const expected = 3 + buffer.readUInt8(2) + 2
+          if (buffer.length >= expected) {
+            const candidate = buffer.subarray(0, expected)
+            if (rtuCrcValid(candidate)) {
+              succeed(candidate, candidate.subarray(1, candidate.length - 2))
+            } else {
+              fail(malformed(`bad CRC on a ${expected}-byte frame (${bufToHex(candidate)})`))
+            }
+            return true
+          }
+        }
+      } else if (fromSlave) {
+        // Custom writes: the reply shape is device-defined, so a complete
+        // reply is the shortest CRC-valid prefix. Checking prefixes (rather
+        // than only the whole buffer) tolerates trailing noise.
+        for (let len = RTU_EXCEPTION_LENGTH; len <= buffer.length; len++) {
+          const candidate = buffer.subarray(0, len)
+          if (rtuCrcValid(candidate)) {
+            succeed(candidate, candidate.subarray(1, candidate.length - 2))
+            return true
+          }
         }
       }
 
@@ -229,19 +297,37 @@ export function rawTransaction(
       return false
     }
 
+    const malformed = (what: string): Error =>
+      new Error(
+        `Malformed reply for function code 0x${functionCode.toString(16).toUpperCase()}: ${what}`
+      )
+
+    // Nothing may throw out of a stream listener or timer: an exception there
+    // is uncaught in the main process. Route any parse error to `fail`.
+    const safeParse = (final: boolean): boolean => {
+      try {
+        return tryParse(final)
+      } catch (err) {
+        fail(malformed((err as Error)?.message ?? String(err)))
+        return true
+      }
+    }
+
     const onData = (chunk: Buffer): void => {
       if (settled) return
       buffer = Buffer.concat([buffer, Buffer.from(chunk)])
-      if (tryParse(false)) return
+      if (safeParse(false)) return
       if (idleTimer) clearTimeout(idleTimer)
-      idleTimer = setTimeout(() => tryParse(true), idleGap)
+      idleTimer = setTimeout(() => safeParse(true), idleGap)
     }
+
+    const onClose = (): void => fail(new Error('Connection closed during request'))
 
     const timeoutTimer = setTimeout(() => {
       if (buffer.length > 0) {
         // Something came back but never formed a frame — say so, it is far more
         // actionable than a bare timeout.
-        tryParse(true)
+        safeParse(true)
       }
       fail(
         new Error(
@@ -253,11 +339,17 @@ export function rawTransaction(
     }, timeout)
 
     stream.on('data', onData)
+    stream.on('close', onClose)
 
-    try {
-      stream.write(request)
-    } catch (err) {
+    const writeFailed = (err: unknown): void =>
       fail(new Error(`Failed to write request: ${(err as Error)?.message ?? String(err)}`))
+    try {
+      // Serial and socket writes report failure asynchronously, through the callback.
+      stream.write(request, (err) => {
+        if (err) writeFailed(err)
+      })
+    } catch (err) {
+      writeFailed(err)
     }
   })
 }
