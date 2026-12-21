@@ -164,8 +164,10 @@ export function rawTransaction(
     let settled = false
     let idleTimer: NodeJS.Timeout | null = null
 
-    // RTU only: whether a leading adapter echo of the request was looked for.
+    // RTU only: whether a leading adapter echo of the request was looked for,
+    // and whether one was found and dropped.
     let echoChecked = mode === 'TCP'
+    let echoStripped = false
 
     const cleanup = (): void => {
       if (idleTimer) clearTimeout(idleTimer)
@@ -236,6 +238,7 @@ export function rawTransaction(
         } else {
           if (buffer.subarray(0, request.length).equals(request)) {
             buffer = buffer.subarray(request.length)
+            echoStripped = true
           }
           echoChecked = true
         }
@@ -288,6 +291,11 @@ export function rawTransaction(
         }
       }
 
+      // Only the copy of the request has arrived. The device's reply may still
+      // follow it (an echoing adapter in front of a device slower than the idle
+      // gap), so leave the verdict to the response timeout.
+      if (echoStripped && buffer.length === 0) return false
+
       if (final) {
         fail(
           new Error(
@@ -327,6 +335,20 @@ export function rawTransaction(
     const onClose = (): void => fail(new Error('Connection closed during request'))
 
     const timeoutTimer = setTimeout(() => {
+      if (echoStripped && buffer.length === 0) {
+        // An adapter echo and a device that answers with an exact copy look the
+        // same on one line, so do not call it a malformed or missing reply.
+        fail(
+          new Error(
+            `Only a copy of the function code 0x${functionCode.toString(16).toUpperCase()} request ` +
+              'came back (adapter echo, or a device that replies with an exact copy). ' +
+              (expect === 'registers'
+                ? 'No register data was returned.'
+                : 'The write may have been applied.')
+          )
+        )
+        return
+      }
       if (buffer.length > 0) {
         // Something came back but never formed a frame — say so, it is far more
         // actionable than a bare timeout.

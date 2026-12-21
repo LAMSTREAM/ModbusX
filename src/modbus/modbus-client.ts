@@ -90,6 +90,12 @@ export class ModbusClient {
   private stateListener: ((state: ModbusConnectionState) => void) | null = null
   /** Removes the loss listeners attached to a connected client. */
   private linkDetach = new WeakMap<ModbusRTU, () => void>()
+  /**
+   * Closing a serial open that completed after its deadline. It runs outside
+   * the mutex, so the next connect waits for it (bounded) instead of racing it
+   * for the port and failing with "Access denied".
+   */
+  private lateClose: Promise<void> | null = null
 
   constructor(logger: ModbusLogger) {
     this.logger = logger
@@ -155,6 +161,12 @@ export class ModbusClient {
     const port = options?.mode === 'TCP' ? validatePort(options.port) : 502
     return this.mutex.run(async () => {
       this.report({ state: 'connecting' })
+      if (this.lateClose) {
+        await Promise.race([
+          this.lateClose,
+          new Promise((resolve) => setTimeout(resolve, CLOSE_GRACE_MS))
+        ])
+      }
       // Close any previous client unconditionally and *wait* for it. Gating this
       // on `isOpen` leaks the handle when the port is still opening, and not
       // awaiting it means the OS still holds the port when we reopen — which
@@ -202,10 +214,14 @@ export class ModbusClient {
             `Timed out opening ${options.serialPort}; if the port stays unavailable, re-plug the adapter`,
             () => {
               onDeadline()
-              opening.then(
+              const closing = opening.then(
                 () => this.closeQuietly(newClient),
                 () => undefined
               )
+              this.lateClose = closing
+              void closing.then(() => {
+                if (this.lateClose === closing) this.lateClose = null
+              })
             }
           )
           this.idleGapMs = defaultIdleGap(baudRate)

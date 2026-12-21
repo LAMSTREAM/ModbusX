@@ -299,9 +299,15 @@ const ModbusDebugger: React.FC = () => {
     })
   }, [])
 
-  // A different slave or address table makes every value on screen stale:
-  // clear them to unread, and drop pending edits so none reaches handleWrite.
-  const tableKey = `${settings.slaveId}|${addressTable(fcNum)}`
+  // A different device, slave or address table makes every value on screen
+  // stale: clear them to unread, and drop pending edits so none reaches
+  // handleWrite. The device is the link the settings name (host and port, or
+  // serial port), so edits made for one device are never written to another.
+  const deviceKey =
+    settings.mode === 'TCP'
+      ? `TCP|${settings.ipAddress}:${settings.port}`
+      : `RTU|${settings.serialPort}`
+  const tableKey = `${deviceKey}|${settings.slaveId}|${addressTable(fcNum)}`
   const tableKeyRef = useRef(tableKey)
   useEffect(() => {
     if (tableKeyRef.current === tableKey) return
@@ -645,6 +651,7 @@ const ModbusDebugger: React.FC = () => {
     if (busyRef.current || disconnectingRef.current || !monitorData) return
     busyRef.current = true
     const snapshot = monitorData
+    const epoch = linkEpochRef.current
     try {
       const startAddr = toWireAddress(address, addrFormat, addrBase)
       const count = parseCount(countParam)
@@ -740,6 +747,14 @@ const ModbusDebugger: React.FC = () => {
               address: startAddr,
               count
             })
+            // The link was disconnected while the read-back was in flight.
+            if (epoch !== linkEpochRef.current) return
+            // Same rule as a normal read: a short reply is not merged.
+            if (refreshRes.length !== count) {
+              throw new Error(
+                `Device returned ${refreshRes.length} values for a request of ${count}`
+              )
+            }
             const refreshValues = refreshRes.map((v) => (typeof v === 'boolean' ? (v ? 1 : 0) : v))
             setMonitorData((prev) => {
               if (!prev) return null
