@@ -335,3 +335,21 @@
 ::-webkit-scrollbar-thumb:hover {
   background: var(--scrollbar-hover);
 }
+
+/* Floating layers opt out of the title bar's drag region. `TitleBar.tsx` marks
+   its whole 40px strip `app-region: drag`, and the OS answers clicks there
+   before the page sees them — even when a Select list or a popover is painted
+   on top. Select content is item-aligned, so with a later option chosen
+   (0x0F, 0x10) the options above it open into that strip: clicking one dragged
+   the window and a double-click maximised it. Portalled Radix content carries
+   these slots and roles, so naming them here covers every dropdown without
+   editing the vendored primitives in components/ui/. */
+[data-slot='select-content'],
+[data-slot='popover-content'],
+[data-radix-popper-content-wrapper],
+[role='listbox'],
+[role='menu'],
+[role='dialog'] {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
