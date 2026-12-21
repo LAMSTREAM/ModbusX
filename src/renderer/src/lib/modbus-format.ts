@@ -152,7 +152,8 @@ export const getReadRangeError = (fc: number, address: number, count: number): s
   if (!Number.isInteger(address) || address < 0 || address > 0xffff)
     return 'Read address must be between 0 and 0xFFFF'
   if (!Number.isInteger(count) || count < 1) return 'Count must be a positive integer'
-  const maxCount = fc <= 2 ? 2000 : fc <= 4 ? 125 : 127
+  // A register reply (standard or custom) must fit the 253-byte PDU: 125 registers.
+  const maxCount = fc <= 2 ? 2000 : 125
   if (count > maxCount) return `Max ${maxCount} per read`
   if (address + count > 0x10000) return 'Read range extends beyond 0xFFFF'
   return null
@@ -167,8 +168,9 @@ export const getWriteRangeError = (fc: number, address: number, count: number): 
     return 'Write address must be between 0 and 0xFFFF'
   if (!Number.isInteger(count) || count < 1) return 'Count must be a positive integer'
 
-  // Custom writes use the existing single-byte byte-count payload (two bytes per word).
-  const maxCount = fc === 5 || fc === 6 ? 1 : fc === 15 ? 1968 : fc === 16 ? 123 : 127
+  // Custom writes use the 0x10 layout ([address][count][byteCount][words]), so
+  // the 253-byte PDU limit allows 123 words, as for 0x10.
+  const maxCount = fc === 5 || fc === 6 ? 1 : fc === 15 ? 1968 : 123
   if (count > maxCount) return `Max ${maxCount} per write`
   if (address + count > 0x10000) return 'Write range extends beyond 0xFFFF'
   return null

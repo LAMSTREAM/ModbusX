@@ -617,7 +617,9 @@ function validateRead(params: ModbusReadParams): void {
     throw new Error(`Function code ${fcHex(fc)} is a write code and cannot be used for a read`)
   }
   validateAddress(address)
-  const max = fc <= 0x02 ? 2000 : fc <= 0x04 ? 125 : 127
+  // A custom read's reply PDU is [fc][byteCount][2 bytes per register]; the
+  // 253-byte PDU limit allows 125 registers, as for 0x03/0x04.
+  const max = fc <= 0x02 ? 2000 : 125
   if (!isInt(count, 1, max)) {
     throw new Error(`Invalid count: ${count} (expected 1-${max} for function code ${fcHex(fc)})`)
   }
@@ -664,7 +666,9 @@ function validateWrite(params: ModbusWriteParams): void {
       checkArray(isWord, 123, 'integers 0-65535')
       break
     default:
-      checkArray(isCustomWord, 127, 'integers -32768..65535')
+      // The custom request PDU is [fc][address:2][count:2][byteCount:1][2 bytes
+      // per word]; the 253-byte PDU limit allows 123 words, as for 0x10.
+      checkArray(isCustomWord, 123, 'integers -32768..65535')
   }
 }
 
