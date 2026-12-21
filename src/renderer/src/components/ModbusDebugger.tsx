@@ -33,14 +33,11 @@ import {
   toWireAddress
 } from '../lib/modbus-format'
 
-// Two COMPLETE literal strings, never a template. Tailwind v4 scans source
-// text and will not emit a class it cannot see spelled out, so building
-// `minmax(${colWidth},1fr)` from a variable would silently produce no rule at
-// all. This is the mechanism AC7 rests on.
 // Two complete literal class strings, never assembled from a variable:
 // Tailwind scans source text and will not emit a class it cannot see spelled
-// out. The wide track exists for the formats whose text does not fit 70px —
-// the 32-bit pair, and BIN, whose sixteen digits need roughly 125px.
+// out, so `minmax(${colWidth},1fr)` would silently produce no rule at all. The
+// wide track exists for the formats whose text does not fit 70px: the 32-bit
+// pair, and BIN, whose sixteen digits need roughly 125px.
 const GRID_NARROW = 'grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(70px,1fr))]'
 const GRID_WIDE = 'grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(140px,1fr))]'
 
@@ -70,9 +67,7 @@ const addressTable = (fc: number): string => {
   return `fc-${fc}`
 }
 
-// `window.modbusAPI` is declared once, globally, in modbus.d.ts as `IModbusAPI`.
-// Re-declaring a structurally different shape here made the two augmentations
-// disagree (TS2717) and collapsed `subscribeRawLog` to `never` at its call site.
+// `window.modbusAPI` and `window.windowAPI` are declared in src/preload/index.d.ts.
 
 /** Log ids must be unique even for rows added in the same millisecond. */
 let nextLogId = 1

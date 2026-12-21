@@ -87,9 +87,8 @@ const DataMonitor: React.FC<DataMonitorProps> = ({
           ))}
         </ToggleGroup>
       </div>
-      {/* `data-grid-body` is a stable hook for the verification scripts; the
-          structural selectors they used had to be re-anchored every time the
-          tree gained a level. */}
+      {/* `data-grid-body` is a stable selector for the grid body, so tooling
+          need not depend on the element nesting. */}
       <div data-grid-body="" className="min-h-0 flex-1 overflow-y-auto p-4">
         {children}
       </div>

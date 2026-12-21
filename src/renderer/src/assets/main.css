@@ -15,8 +15,7 @@
       already handles that frame; without this second rule the shadcn primitives'
       own `dark:` classes would render light chrome over a dark palette.
 
-   Verified against tailwindcss 4.3.3 before this file was written: two `@slot`s
-   in one block-form variant emit both rules.
+   Two `@slot`s in one block-form variant emit both rules.
 
    `data-theme` must stay on <html>. Radix mounts Select/Popover content in a
    document.body portal, which inherits the palette and the `[data-theme] *`
@@ -90,9 +89,9 @@
 
   /* Both stacks are pinned. Without the mono pin, `font-mono` resolves to
      Tailwind's ui-monospace stack, which on Windows lands on Consolas/Cascadia
-     — metrically WIDER than the generic `monospace` the grid uses today. That
-     is a direct hit on the density constraint, and AC7 cannot catch it because
-     the grid track is pinned by grid-template-columns regardless of glyph width. */
+     — metrically WIDER than the generic `monospace` the grid uses. That costs
+     density, and nothing else would show it, because the grid track is pinned
+     by grid-template-columns regardless of glyph width. */
   --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-mono: monospace;
 }
@@ -152,7 +151,7 @@
      `--popover: var(--background)` into all three blocks is not "the palette in
      three places", it is the same indirection written three times, and it
      defeats the indirection. The literal-valued colour tokens above do appear
-     in all three blocks. Enforced by scripts/check-palette.py (AC13 b1/b2). */
+     in all three blocks. Enforced by scripts/check-palette.py. */
   --popover: var(--background);
   --popover-foreground: var(--foreground);
   --card-foreground: var(--foreground);
@@ -316,8 +315,8 @@
        (~1.15) to the inherited 1.5. On the register cell's 13px input that is
        +4.5px per cell, which compounds into fewer visible grid rows: a density
        regression, and density is a hard constraint. Restoring `normal` makes
-       the Preflight delta for controls zero rather than accepting the loss.
-       Caught by the Step 6 dump gate (cell height 42px -> 46.5px). */
+       the Preflight delta for controls zero rather than accepting the loss
+       (a cell grows from 42px to 46.5px without it). */
     line-height: normal;
   }
 }

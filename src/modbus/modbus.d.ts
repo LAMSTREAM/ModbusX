@@ -11,15 +11,19 @@ export interface ConnectionSettings {
 
   // RTU Specific
   serialPort?: string
-  baudRate?: 9600 | 19200 | 38400 | 57600 | 115200 | number
+  /** Any positive integer; the standard rates are 1200-115200 (see BAUD_RATES in the renderer). */
+  baudRate?: number
   dataBits?: 8 | 7
   parity?: 'none' | 'even' | 'odd'
   stopBits?: 1 | 2
 }
 
 export interface ModbusReadParams {
-  /** 0x01-0x04 use modbus-serial; any other code is read as a custom FC. */
-  functionCode: 0x01 | 0x02 | 0x03 | 0x04 | number
+  /**
+   * 1-127. The standard read codes 0x01-0x04 use modbus-serial; any other code
+   * is read as a custom FC. Write codes (0x05, 0x06, 0x0F, 0x10, 0x16, 0x17) are refused.
+   */
+  functionCode: number
   address: number
   count: number
 }
@@ -27,7 +31,11 @@ export interface ModbusReadParams {
 export type ModbusReadResult = number[] | boolean[]
 
 export interface ModbusWriteParams {
-  functionCode: 0x05 | 0x06 | 0x0f | 0x10 | number
+  /**
+   * 1-127. The standard write codes are 0x05, 0x06, 0x0F and 0x10; any other
+   * code except the read codes 0x01-0x04 is written as a custom FC.
+   */
+  functionCode: number
   address: number
   values: number | boolean | number[] | boolean[]
 }

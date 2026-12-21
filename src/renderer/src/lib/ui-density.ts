@@ -30,7 +30,7 @@ import { cn } from './utils'
  * | `dark:hover:bg-accent/50`             | button (ghost/outline)          | **Neutralized** by the same `dark:hover:` counterpart |
  * | `dark:bg-destructive/60`              | button (destructive)            | **Neutralized** at the one call site that uses it |
  * | `dark:border-input`                   | button (outline)                | **Kept** — `--input` *is* our dark border, #27272a |
- * | `dark:data-[state=checked]:bg-primary`| checkbox                        | **Kept** — checked fill; reviewed at Step 15   |
+ * | `dark:data-[state=checked]:bg-primary`| checkbox                        | **Kept** — checked fill                        |
  * | `dark:aria-invalid:ring-destructive/40` | button, checkbox, input, select, toggle | **Kept** — inert, no aria-invalid in this app |
  * | `dark:focus-visible:ring-destructive/40` | button                       | **Kept** — inert, same reason                  |
  *
@@ -43,7 +43,7 @@ import { cn } from './utils'
  *
  * ---
  *
- * Arithmetic against the pre-rewrite `inputBase`
+ * Target control metrics
  * (`height: 36px; padding: 0 10px; border-radius: 6px; font-size: 13px`):
  * `h-9` = 36px, `rounded-md` = 6px (via `--radius: 0.5rem`), `px-2.5` = 10px,
  * `text-[13px]` = 13px. Only padding, font-size, shadow and the `dark:` fills
@@ -53,7 +53,7 @@ import { cn } from './utils'
 /** The standard control surface: inputs, selects, and default buttons. */
 export const CONTROL = cn(
   // `py-0` is a neutralizer too: shadcn's Input ships `py-1`, which shows up as
-  // padding `4px 10px` where the pre-rewrite control was `0 10px`.
+  // padding `4px 10px` instead of the intended `0 10px`.
   'h-9 rounded-md bg-background px-2.5 py-0 text-[13px] md:text-[13px] shadow-none',
   // Neutralizers, per Rule 1. `md:text-[13px]` above is one too: shadcn's Input
   // ships `md:text-sm`, which a bare `text-[13px]` cannot displace.
@@ -66,23 +66,19 @@ export const CONTROL = cn(
  * `text-foreground` is not decoration. Applied to a DEFAULT-variant Button,
  * this constant replaces the background but leaves the variant's
  * `text-primary-foreground` in place — which in dark mode is #18181b on a
- * #1c1c20 fill, i.e. invisible. Measured on the Auto button before this was
- * added: color rgb(24,24,27) on background rgb(28,28,32).
- *
- * Nothing mechanical caught it: AC17 samples background-color only, and the
- * fidelity check is explicitly pre-told that control chrome may differ. It was
- * found by looking at a screenshot. `ac17.js` now asserts contrast too.
+ * #1c1c20 fill, i.e. invisible (rgb(24,24,27) on rgb(28,28,32) on the Auto
+ * button without it).
  */
 export const CONTROL_QUIET = cn(CONTROL, 'bg-cell text-foreground dark:bg-cell dark:hover:bg-cell')
 
 /**
- * Section captions — the pre-rewrite `labelStyle` (12px / 600 / 6px below).
+ * Section captions (12px / 600 / 6px below).
  *
  * `leading-normal` is a neutralizer: shadcn's Label ships `leading-none`, but
- * the pre-rewrite `<span>` inherited the body's 1.5. At 12px that is a 6px
- * height difference per label, which propagates into the panel heights below.
+ * captions use the body's 1.5. At 12px that is a 6px height difference per
+ * label, which propagates into the panel heights below.
  */
 export const LABEL = cn('mb-1.5 block text-xs leading-normal font-semibold text-foreground')
 
-/** A row of controls — the pre-rewrite `rowStyle` (flex, 12px gap, wrap). */
+/** A row of controls (flex, 12px gap, wrap). */
 export const ROW = cn('flex flex-wrap items-end gap-3')

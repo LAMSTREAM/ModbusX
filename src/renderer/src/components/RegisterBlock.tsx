@@ -16,7 +16,7 @@ const CELL_IDLE = cn(CELL_BASE, 'border-border bg-cell dark:bg-cell')
 const CELL_EDITING = cn(CELL_BASE, 'border-action bg-background dark:bg-background')
 const CELL_SELECTED = cn(CELL_BASE, 'border-selection-border bg-selection dark:bg-selection')
 
-// A bare <input>, NOT shadcn's <Input> — deviation D-2, signed off by the user.
+// A bare <input>, NOT shadcn's <Input>.
 // shadcn's Input is a plain <input> plus a cn() call and a data-slot attribute:
 // it contributes nothing the cell needs, and it would execute
 // twMerge(clsx(...)) on every render of every cell. Everything else in this

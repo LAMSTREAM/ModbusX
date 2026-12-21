@@ -88,7 +88,10 @@ function exceptionText(code: number): string {
 
 /** Default end-of-frame silence for a given baud rate. */
 export function defaultIdleGap(baudRate?: number): number {
-  const charBits = 11 // 1 start + 8 data + 1 parity/none + 1 stop, worst case
+  // A nominal Modbus character is 11 bits (start, 8 data, parity or a second
+  // stop, stop). Parity plus two stop bits makes 12, which changes the result
+  // only at 1200 baud; above that the 30 ms floor dominates.
+  const charBits = 11
   const computed = baudRate ? Math.ceil((3.5 * charBits * 1000) / baudRate) : 0
   return Math.max(computed, 30)
 }
