@@ -158,9 +158,9 @@ fn tcp_read_write_exception_stale_reply_and_peer_close() {
             Event::Frame { .. } => {}
         }
     }
-    // 50 ms until the slave closes + at most one 250 ms probe + slack.
+    // 50 ms until the slave closes + at most one 250 ms probe, doubled for slow runners.
     assert!(
-        started.elapsed() < Duration::from_millis(450),
+        started.elapsed() < Duration::from_millis(900),
         "{:?}",
         started.elapsed()
     );

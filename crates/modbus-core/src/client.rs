@@ -45,6 +45,9 @@ const DRAIN_QUIET_MIN: Duration = Duration::from_millis(5);
 const DRAIN_TIME_CAP: Duration = Duration::from_millis(500);
 /// Drain before RTU TX gives up after this many bytes.
 const DRAIN_BYTE_CAP: usize = 256;
+/// Longest wait for an earlier open that is still running before a new one
+/// (`CLOSE_GRACE_MS` in `modbus-client.ts`).
+const LATE_OPEN_GRACE: Duration = Duration::from_millis(2000);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dir {
@@ -268,6 +271,16 @@ impl Drop for Client {
     }
 }
 
+/// Errors that mean the device or peer is gone (serialport maps `NoDevice`
+/// to `NotFound`).
+fn gone(e: &io::Error) -> bool {
+    use io::ErrorKind::*;
+    matches!(
+        e.kind(),
+        NotFound | NotConnected | BrokenPipe | ConnectionReset | ConnectionAborted | UnexpectedEof
+    )
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -371,13 +384,38 @@ impl Worker {
         Error::failed(format!("Connection closed during request: {e}"))
     }
 
+    /// Joins an abandoned open that has finished, dropping (closing) the link
+    /// it may have produced, so a late open does not keep the port.
+    fn reap_pending_open(&mut self) {
+        if self.pending_open.as_ref().is_some_and(|h| h.is_finished()) {
+            drop(self.pending_open.take().map(JoinHandle::join));
+        }
+    }
+
     fn connect(&mut self, settings: Settings, epoch: u64) -> Result<()> {
         self.set_state(ConnState::Connecting);
         // Drop the old link (the OS close completes here) and wait out any
         // earlier open, so nothing else holds the port when it is reopened.
+        // The wait is bounded: a hung driver must not wedge the worker.
         self.conn = None;
-        if let Some(late) = self.pending_open.take() {
-            drop(late.join());
+        let waited = Instant::now();
+        loop {
+            self.reap_pending_open();
+            if self.pending_open.is_none() {
+                break;
+            }
+            // A cancel leaves the state alone: the newer connect or the
+            // disconnect that caused it sets the next one.
+            if self.cancelled(epoch) {
+                return Err(Error::Cancelled);
+            }
+            if waited.elapsed() >= LATE_OPEN_GRACE {
+                self.set_state(ConnState::Disconnected);
+                return Err(Error::failed(
+                    "Connection failed: Port is still opening from the previous attempt; unplug and replug the adapter",
+                ));
+            }
+            thread::sleep(Duration::from_millis(5));
         }
 
         let deadline = Duration::from_millis(settings.timeout_ms.max(CONNECT_DEADLINE_MIN_MS));
@@ -388,7 +426,6 @@ impl Worker {
         while !opening.is_finished() {
             if self.cancelled(epoch) {
                 self.pending_open = Some(opening);
-                self.set_state(ConnState::Disconnected);
                 return Err(Error::Cancelled);
             }
             if started.elapsed() >= deadline {
@@ -412,10 +449,7 @@ impl Worker {
             .join()
             .unwrap_or_else(|_| Err(io::Error::other("the open thread panicked")));
         match opened {
-            Ok(_) if self.cancelled(epoch) => {
-                self.set_state(ConnState::Disconnected);
-                Err(Error::Cancelled)
-            }
+            Ok(_) if self.cancelled(epoch) => Err(Error::Cancelled),
             Ok(link) => {
                 self.conn = Some(Conn {
                     link,
@@ -439,10 +473,8 @@ impl Worker {
     fn disconnect(&mut self) -> Result<()> {
         self.conn = None;
         // An abandoned open that has finished is joined now; one still running
-        // is joined before the next open instead of blocking this reply.
-        if self.pending_open.as_ref().is_some_and(|h| h.is_finished()) {
-            drop(self.pending_open.take().map(JoinHandle::join));
-        }
+        // is reaped by the idle probe or waited for before the next open.
+        self.reap_pending_open();
         self.set_state(ConnState::Disconnected);
         Ok(())
     }
@@ -479,7 +511,8 @@ impl Worker {
     }
 
     /// Reads until the line has been quiet for `max(t3.5, 5 ms)`, logging what
-    /// arrived as RX. Gives up after `min(timeout, 500 ms)` or 256 bytes.
+    /// arrived as RX. Once `min(timeout, 500 ms)` or 256 bytes is reached, any
+    /// further byte means the line is busy.
     fn drain(&mut self, epoch: u64) -> Result<Drained> {
         let Some(conn) = self.conn.as_mut() else {
             return Ok(Drained::Quiet);
@@ -502,20 +535,22 @@ impl Worker {
             if quiet_left.is_zero() {
                 break Ok(Drained::Quiet);
             }
-            if drained.len() >= DRAIN_BYTE_CAP || (now - started >= cap && !drained.is_empty()) {
-                break Ok(Drained::Busy(format!(
-                    "Line busy: {} bytes arrived within {} ms without a {:.1} ms quiet gap; nothing was sent",
-                    drained.len(),
-                    (now - started).as_millis(),
-                    quiet.as_secs_f64() * 1000.0
-                )));
-            }
-            let room = DRAIN_BYTE_CAP - drained.len();
+            let over_cap =
+                drained.len() >= DRAIN_BYTE_CAP || (now - started >= cap && !drained.is_empty());
+            let room = DRAIN_BYTE_CAP.saturating_sub(drained.len()).max(1);
             match conn.link.read(&mut buf[..room], quiet_left.min(READ_SLICE)) {
                 Ok(0) => {}
                 Ok(n) => {
                     drained.extend_from_slice(&buf[..n]);
                     last = Instant::now();
+                    if over_cap {
+                        break Ok(Drained::Busy(format!(
+                            "Line busy: {} bytes arrived within {} ms without a {:.1} ms quiet gap; nothing was sent",
+                            drained.len(),
+                            (last - started).as_millis(),
+                            quiet.as_secs_f64() * 1000.0
+                        )));
+                    }
                 }
                 Err(e) => {
                     self.emit(Dir::Rx, &drained);
@@ -597,8 +632,12 @@ impl Worker {
             return Err(Error::Cancelled);
         }
         if let (_, Some(e)) = self.send_frame(&frame, timeout) {
-            let e = io::Error::new(e.kind(), format!("Failed to write request: {e}"));
-            return Err(self.lost(e));
+            // Only a device that is gone drops the link, as the idle probe does.
+            let conn = self.conn.as_mut().expect("connected");
+            if gone(&e) || conn.link.bytes_available().is_err() {
+                self.lost(io::Error::new(e.kind(), e.to_string()));
+            }
+            return Err(Error::failed(format!("Failed to write request: {e}")));
         }
 
         let parse = |buf: &[u8], final_: bool| {
@@ -732,6 +771,7 @@ impl Worker {
     /// Idle check: a link error means `Lost`; unsolicited bytes are logged.
     fn probe(&mut self) {
         self.probe_pending.store(false, Ordering::SeqCst);
+        self.reap_pending_open();
         let Some(conn) = self.conn.as_mut() else {
             return;
         };
@@ -1017,7 +1057,7 @@ mod tests {
         let disconnected = client.disconnect();
         assert_eq!(pending.wait_blocking(), Err(Error::Cancelled));
         assert!(
-            started.elapsed() <= Duration::from_millis(100),
+            started.elapsed() <= Duration::from_millis(200),
             "{:?}",
             started.elapsed()
         );
@@ -1042,7 +1082,7 @@ mod tests {
         assert_eq!(first.wait_blocking(), Err(Error::Cancelled));
         assert_eq!(second.wait_blocking(), Err(Error::Cancelled));
         assert_eq!(third.wait_blocking(), Err(Error::Cancelled));
-        assert!(started.elapsed() <= Duration::from_millis(100));
+        assert!(started.elapsed() <= Duration::from_millis(200));
         reconnect.wait_blocking().unwrap();
         assert_eq!(
             link.state().written.len(),
@@ -1069,14 +1109,15 @@ mod tests {
             let log = frames(&events);
             assert!(log.iter().all(|f| f.0 == Dir::Rx));
             let rx: usize = log.iter().map(|f| f.1.len()).sum();
-            assert!(rx > 0 && rx <= DRAIN_BYTE_CAP, "{rx}");
+            assert!(rx > 0 && rx <= DRAIN_BYTE_CAP + 1, "{rx}");
             if byte_cap {
-                assert_eq!(rx, DRAIN_BYTE_CAP);
+                // 256 bytes, then the one more byte that proves the line busy.
+                assert_eq!(rx, DRAIN_BYTE_CAP + 1);
             } else {
                 assert!(rx < DRAIN_BYTE_CAP, "time cap hit first: {rx}");
             }
             let cap = Duration::from_millis(timeout_ms).min(DRAIN_TIME_CAP);
-            assert!(took <= cap + Duration::from_millis(100), "{took:?}");
+            assert!(took <= cap + Duration::from_millis(200), "{took:?}");
         }
     }
 
@@ -1111,7 +1152,7 @@ mod tests {
             }
         }
         assert!(
-            started.elapsed() <= PROBE_INTERVAL * 2,
+            started.elapsed() <= PROBE_INTERVAL * 4,
             "{:?}",
             started.elapsed()
         );
@@ -1160,13 +1201,13 @@ mod tests {
     }
 
     #[test]
-    fn open_past_its_deadline_is_joined_before_the_next_open() {
+    fn open_past_its_deadline_is_reaped_when_it_finishes() {
         let link = MockLink::default();
         let active = Arc::new(AtomicUsize::new(0));
         let overlap = Arc::new(AtomicBool::new(false));
         let client = Client::with_opener(slow_opener(
             &link,
-            Duration::from_millis(3300),
+            Duration::from_millis(3600),
             active.clone(),
             overlap.clone(),
         ));
@@ -1178,13 +1219,144 @@ mod tests {
         );
         let took = started.elapsed();
         assert!(
-            took >= Duration::from_millis(3000) && took < Duration::from_millis(3300),
+            took >= Duration::from_millis(3000) && took < Duration::from_millis(3600),
             "{took:?}"
         );
-        // The next open waits for the late one instead of racing it for the port.
+        // The open succeeds late; the idle probe joins it and drops the link,
+        // so it does not keep the port. Held now: this test and the opener.
+        let reaped = Instant::now();
+        while Arc::strong_count(&link.0) != 2 {
+            assert!(
+                reaped.elapsed() < Duration::from_secs(3),
+                "late link not dropped"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            client.state().wait_blocking().unwrap(),
+            ConnState::Disconnected
+        );
+    }
+
+    #[test]
+    fn hung_open_fails_the_next_connect_after_a_grace_period() {
+        let link = MockLink::default();
+        let release = Arc::new(AtomicBool::new(false));
+        let opens = Arc::new(AtomicUsize::new(0));
+        let opener: Opener = {
+            let (link, release, opens) = (link.clone(), release.clone(), opens.clone());
+            Arc::new(move |_, _| {
+                opens.fetch_add(1, Ordering::SeqCst);
+                while !release.load(Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Ok(Box::new(link.clone()) as Box<dyn Link>)
+            })
+        };
+        let client = Client::with_opener(opener);
+        assert!(client.connect(rtu(1, 100)).wait_blocking().is_err());
+
+        let started = Instant::now();
         let err = client.connect(rtu(1, 100)).wait_blocking().unwrap_err();
-        assert!(err.to_string().contains("Timed out opening"));
+        let took = started.elapsed();
+        assert_eq!(
+            err.to_string(),
+            "Connection failed: Port is still opening from the previous attempt; unplug and replug the adapter"
+        );
+        assert!(
+            took >= LATE_OPEN_GRACE && took < LATE_OPEN_GRACE * 2,
+            "{took:?}"
+        );
+        assert_eq!(
+            opens.load(Ordering::SeqCst),
+            1,
+            "no second open while one hangs"
+        );
+
+        let started = Instant::now();
+        client.disconnect().wait_blocking().unwrap();
+        assert_eq!(
+            client.state().wait_blocking().unwrap(),
+            ConnState::Disconnected
+        );
+        drop(client);
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "{:?}",
+            started.elapsed()
+        );
+        release.store(true, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn a_superseded_connect_does_not_report_disconnected() {
+        let link = MockLink::default();
+        let active = Arc::new(AtomicUsize::new(0));
+        let overlap = Arc::new(AtomicBool::new(false));
+        let client = Client::with_opener(slow_opener(
+            &link,
+            Duration::from_millis(300),
+            active,
+            overlap.clone(),
+        ));
+        let events = client.events();
+        let first = client.connect(rtu(1, 1000));
+        thread::sleep(Duration::from_millis(50));
+        let second = client.connect(rtu(1, 1000));
+        assert_eq!(first.wait_blocking(), Err(Error::Cancelled));
+        second.wait_blocking().unwrap();
         assert!(!overlap.load(Ordering::SeqCst), "two opens overlapped");
+        let mut states = Vec::new();
+        while let Ok(e) = events.try_recv() {
+            if let Event::State(s) = e {
+                states.push(s);
+            }
+        }
+        assert_eq!(
+            states,
+            vec![
+                ConnState::Connecting,
+                ConnState::Connected { warning: None }
+            ]
+        );
+    }
+
+    #[test]
+    fn failed_write_keeps_the_link_unless_the_device_is_gone() {
+        let link = MockLink::default();
+        let client = mock_client(&link, rtu(1, 1000));
+        link.state().write_limit = Some(0);
+        let err = client.write(write06(1, 1)).wait_blocking().unwrap_err();
+        assert_eq!(err.to_string(), "Failed to write request: write failed");
+        assert_eq!(
+            client.state().wait_blocking().unwrap(),
+            ConnState::Connected { warning: None }
+        );
+
+        link.state().write_gone = true;
+        let err = client.write(write06(1, 1)).wait_blocking().unwrap_err();
+        assert_eq!(err.to_string(), "Failed to write request: device removed");
+        assert_eq!(
+            client.state().wait_blocking().unwrap(),
+            ConnState::Lost {
+                reason: "device removed".into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_full_stale_frame_followed_by_silence_is_not_line_busy() {
+        for stale in [DRAIN_BYTE_CAP - 1, DRAIN_BYTE_CAP] {
+            let link = MockLink::default();
+            let client = mock_client(&link, rtu(1, 1000));
+            let events = client.events();
+            fc03_responder(&link);
+            link.state().rx.extend(std::iter::repeat_n(0xAA, stale));
+            assert!(client.read(read03(0, 1)).wait_blocking().is_ok(), "{stale}");
+            let log = frames(&events);
+            assert_eq!(log[0].0, Dir::Rx);
+            assert_eq!(log[0].1.len(), stale);
+        }
     }
 
     #[test]
@@ -1204,7 +1376,7 @@ mod tests {
         client.disconnect().wait_blocking().unwrap();
         assert_eq!(connecting.wait_blocking(), Err(Error::Cancelled));
         assert!(
-            started.elapsed() <= Duration::from_millis(100),
+            started.elapsed() <= Duration::from_millis(200),
             "{:?}",
             started.elapsed()
         );

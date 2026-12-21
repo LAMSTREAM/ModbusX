@@ -222,6 +222,8 @@ pub(crate) mod mock {
         /// Take at most this many more bytes, then fail every write.
         pub write_limit: Option<usize>,
         pub fail_flush: bool,
+        /// Writes fail as if the device were unplugged (`BrokenPipe`).
+        pub write_gone: bool,
         /// The line never goes quiet: every read returns bytes.
         pub stream: bool,
         /// `bytes_available` and reads fail: the device is gone.
@@ -244,6 +246,9 @@ pub(crate) mod mock {
     impl Link for MockLink {
         fn write(&mut self, data: &[u8], _timeout: Duration) -> io::Result<usize> {
             let mut s = self.state();
+            if s.write_gone {
+                return Err(io::Error::new(io::ErrorKind::BrokenPipe, "device removed"));
+            }
             let take = match s.write_limit {
                 Some(0) => return Err(io::Error::other("write failed")),
                 Some(limit) => {
