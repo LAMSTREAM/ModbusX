@@ -80,7 +80,9 @@ const SettingsBar: React.FC<SettingsBarProps> = ({
         </span>
       </div>
 
-      <div className="grid grid-cols-[72px_68px_96px_minmax(0,1fr)_112px] items-start gap-2">
+      {/* The Connect track is 160px: "Disconnecting…" with its spinner needs 150px, and
+          the same width as Exec below lines the two primary actions up. */}
+      <div className="grid grid-cols-[72px_68px_96px_minmax(0,1fr)_160px] items-start gap-2">
         <div>
           <Label htmlFor="connection-mode" className={LABEL}>
             Mode
