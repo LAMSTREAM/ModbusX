@@ -164,11 +164,16 @@ const formatFloat32 = (x: number): string => {
   return String(n)
 }
 
+/** Shown for a register that was never read, or a pair missing its second half. */
+export const UNREAD = '--'
+
 export const formatValue = (
-  value: number,
-  nextValue: number | undefined,
+  value: number | null,
+  nextValue: number | null | undefined,
   format: DataFormat
 ): string => {
+  if (value === null) return UNREAD
+  if ((format === 'UINT32' || format === 'FLOAT') && nextValue == null) return UNREAD
   switch (format) {
     case 'HEX':
       return `0x${value.toString(16).toUpperCase().padStart(4, '0')}`
@@ -177,14 +182,14 @@ export const formatValue = (
     case 'BIN':
       return value.toString(2).padStart(16, '0')
     case 'UINT32': {
-      const u32 = ((value << 16) | (nextValue || 0)) >>> 0
+      const u32 = ((value << 16) | (nextValue ?? 0)) >>> 0
       return u32.toString()
     }
     case 'FLOAT': {
       const buf = new ArrayBuffer(4)
       const view = new DataView(buf)
       view.setUint16(0, value, false)
-      view.setUint16(2, nextValue || 0, false)
+      view.setUint16(2, nextValue ?? 0, false)
       return formatFloat32(view.getFloat32(0, false))
     }
     case 'ASCII': {

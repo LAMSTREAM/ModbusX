@@ -1,6 +1,6 @@
 import React, { memo, useRef, useState } from 'react'
 import type { AddressFormat, DataFormat } from '../lib/modbus-config'
-import { formatAddress, formatValue } from '../lib/modbus-format'
+import { formatAddress, formatValue, UNREAD } from '../lib/modbus-format'
 import { cn } from '../lib/utils'
 
 // Module-level and frozen. The grid renders these hundreds of times per poll,
@@ -38,8 +38,10 @@ const CELL_INPUT_32 = `${CELL_INPUT_BASE} text-[14px] md:text-[14px] text-action
 
 export interface RegisterBlockProps {
   address: number
-  value: number
-  nextValue?: number
+  /** null = never read. */
+  value: number | null
+  /** The next register; undefined when it lies outside the requested range. */
+  nextValue?: number | null
   format: DataFormat
   addrFormat: AddressFormat
   /** Display offset applied to the address label. */
@@ -49,6 +51,8 @@ export interface RegisterBlockProps {
   onSelectionStart: (index: number) => void
   onSelectionEnter: (index: number) => void
   onEdit: (addr: number, newVal: string) => void
+  /** True while auto-read polls replace the grid, so an edit cannot be wiped silently. */
+  readOnly: boolean
 }
 
 const RegisterBlock = memo<RegisterBlockProps>(
@@ -63,8 +67,10 @@ const RegisterBlock = memo<RegisterBlockProps>(
     isSelected,
     onSelectionStart,
     onSelectionEnter,
-    onEdit
+    onEdit,
+    readOnly
   }) => {
+    const inputRef = useRef<HTMLInputElement>(null)
     const [editingVal, setEditingVal] = useState<string>('')
     const [isEditing, setIsEditing] = useState(false)
     // Display is lossy for ASCII (non-printables show as '∙') and for a FLOAT
@@ -77,12 +83,16 @@ const RegisterBlock = memo<RegisterBlockProps>(
     // formatValue, including the two-register UINT32 and FLOAT — so no format
     // is read-only any more.
     const is32Bit = format === 'FLOAT' || format === 'UINT32'
+    // A pair whose second register lies outside the range cannot be shown or written.
+    const unpaired = is32Bit && nextValue === undefined
+    const locked = readOnly || unpaired
     const addressLabel = is32Bit
       ? `${formatAddress(address, addrFormat, addrBase)}-${formatAddress(address + 1, addrFormat, addrBase).slice(-2)}`
       : formatAddress(address, addrFormat, addrBase)
     const displayVal = isEditing ? editingVal : formatValue(value, nextValue, format)
 
     const handleFocus = () => {
+      if (locked) return
       setIsEditing(true)
       // Seed the buffer with what the cell is ALREADY showing. It used to seed
       // `value.toString()` — plain decimal — with a special case for HEX, so
@@ -90,7 +100,8 @@ const RegisterBlock = memo<RegisterBlockProps>(
       // number that parseValue would then refuse on blur. formatValue is the
       // exact inverse of parseValue, so what you see is always what you edit.
       changedRef.current = false
-      setEditingVal(formatValue(value, nextValue, format))
+      const shown = formatValue(value, nextValue, format)
+      setEditingVal(shown === UNREAD ? '' : shown)
     }
 
     const handleChange = (e: React.FormEvent<HTMLInputElement>) => {
@@ -115,10 +126,26 @@ const RegisterBlock = memo<RegisterBlockProps>(
       }
     }
 
-    const handleMouseDown = () => onSelectionStart(index)
+    // A press on a cell starts a selection and must not focus the input or
+    // select its text, or a drag that starts on an input would select text
+    // instead of cells. Focus is given on click instead, which only fires when
+    // the press and release land on the same cell. Editing text inside the
+    // focused input keeps the native behaviour.
+    const handleMouseDown = (e: React.MouseEvent) => {
+      const editingHere = isEditing && e.target === inputRef.current
+      if (!editingHere && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault()
+        // preventDefault also keeps focus where it was; release another cell's
+        // input so its edit commits as a normal click elsewhere would.
+        const active = document.activeElement
+        if (active instanceof HTMLInputElement && active !== inputRef.current) active.blur()
+      }
+      onSelectionStart(index)
+    }
     const handleMouseEnter = () => onSelectionEnter(index)
     const handleClick = () => {
-      if (!isEditing) handleFocus()
+      // Real focus, so onFocus and onBlur always pair.
+      inputRef.current?.focus()
     }
 
     return (
@@ -137,7 +164,10 @@ const RegisterBlock = memo<RegisterBlockProps>(
           {addressLabel}
         </div>
         <input
+          ref={inputRef}
           value={displayVal}
+          readOnly={locked}
+          title={unpaired ? 'Unpaired register: use an even count' : undefined}
           // Input also fires when the user replaces a selected zero with zero;
           // React's change event skips equal values, but this is still write intent.
           onInput={handleChange}
@@ -159,7 +189,8 @@ const RegisterBlock = memo<RegisterBlockProps>(
       prev.address === next.address &&
       prev.index === next.index &&
       prev.addrFormat === next.addrFormat &&
-      prev.addrBase === next.addrBase
+      prev.addrBase === next.addrBase &&
+      prev.readOnly === next.readOnly
     )
   }
 )
@@ -180,7 +211,15 @@ RegisterBlock.displayName = 'RegisterBlock'
 // sides stops distribution over a union, so two props added at once also fail.
 type Compared = Pick<
   RegisterBlockProps,
-  'value' | 'nextValue' | 'isSelected' | 'format' | 'address' | 'index' | 'addrFormat' | 'addrBase'
+  | 'value'
+  | 'nextValue'
+  | 'isSelected'
+  | 'format'
+  | 'address'
+  | 'index'
+  | 'addrFormat'
+  | 'addrBase'
+  | 'readOnly'
 >
 type Stable = Pick<RegisterBlockProps, 'onSelectionStart' | 'onSelectionEnter' | 'onEdit'>
 type Unaccounted = Exclude<keyof RegisterBlockProps, keyof Compared | keyof Stable>

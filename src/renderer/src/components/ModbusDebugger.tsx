@@ -50,8 +50,24 @@ const PAIRED_FORMATS: DataFormat[] = ['UINT32', 'FLOAT']
 
 interface MonitorData {
   startAddr: number
-  values: number[]
+  /** `null` means never read (or invalidated): shown as `--`. */
+  values: (number | null)[]
   editedAddresses: number[]
+  /** The read that produced the values, or null when nothing on screen was read. */
+  source: { fc: number; at: number } | null
+}
+
+/**
+ * Which address table a code reads or writes. Values read from one table mean
+ * nothing in another, so switching tables clears the grid; switching 0x03 to
+ * 0x10 keeps it. Every custom code is its own table.
+ */
+const addressTable = (fc: number): string => {
+  if (fc === 1 || fc === 5 || fc === 15) return 'coils'
+  if (fc === 2) return 'discrete-inputs'
+  if (fc === 3 || fc === 6 || fc === 16) return 'holding-registers'
+  if (fc === 4) return 'input-registers'
+  return `fc-${fc}`
 }
 
 // `window.modbusAPI` is declared once, globally, in modbus.d.ts as `IModbusAPI`.
@@ -117,9 +133,17 @@ const ModbusDebugger: React.FC = () => {
   // RTU slave 0 is a broadcast: devices never answer it, so a read can only time out.
   const rtuBroadcast = settings.mode === 'RTU' && settings.slaveId === 0
   const writeRangeError = getWriteRangeError(fcNum, writeAddress, writeCount)
+  // Polls replace the grid every tick, so cells are locked while they run.
+  const cellsReadOnly = autoRead && !isWrite
+
+  // Latest committed grid, for code that runs after an await.
+  const monitorDataRef = useRef(monitorData)
+  useEffect(() => {
+    monitorDataRef.current = monitorData
+  })
 
   // Both reads and writes start with local blocks, without a device request.
-  // Keep values already in the overlapping address range; new cells start at zero.
+  // Keep values already in the overlapping address range; new cells are unread.
   useEffect(() => {
     // 2000 is the largest supported request (a coil read). Bound allocation
     // independently of the selected FC, even while an invalid count is typed.
@@ -138,12 +162,13 @@ const ModbusDebugger: React.FC = () => {
         startAddr: writeAddress,
         values: Array.from({ length: writeCount }, (_, i) => {
           const index = writeAddress + i - (prev?.startAddr ?? 0)
-          return prev?.values[index] ?? 0
+          return prev?.values[index] ?? null
         }),
         editedAddresses:
           prev?.editedAddresses.filter(
             (addr) => addr >= writeAddress && addr < writeAddress + writeCount
-          ) ?? []
+          ) ?? [],
+        source: prev?.source ?? null
       }
     })
     setSelection(null)
@@ -200,6 +225,22 @@ const ModbusDebugger: React.FC = () => {
       return [...prev, newLog]
     })
   }, [])
+
+  // A different slave or address table makes every value on screen stale:
+  // clear them to unread, and drop pending edits so none reaches handleWrite.
+  const tableKey = `${settings.slaveId}|${addressTable(fcNum)}`
+  const tableKeyRef = useRef(tableKey)
+  useEffect(() => {
+    if (tableKeyRef.current === tableKey) return
+    tableKeyRef.current = tableKey
+    const dropped = monitorDataRef.current?.editedAddresses.length ?? 0
+    setMonitorData((prev) =>
+      prev
+        ? { ...prev, values: prev.values.map(() => null), editedAddresses: [], source: null }
+        : prev
+    )
+    if (dropped > 0) addLog('SYS', `Discarded ${dropped} pending edits`)
+  }, [tableKey, addLog])
 
   // Subscribe to raw logs - Robust Logic
   useEffect(() => {
@@ -274,7 +315,7 @@ const ModbusDebugger: React.FC = () => {
         // deliberate — the previous branch fell through to parseInt(s, 10) and
         // would happily write a garbage register for, say, "1.5" under FLOAT.
         const index = addr - prevData.startAddr
-        const words = parseValue(newVal, dataFormat, prevData.values[index])
+        const words = parseValue(newVal, dataFormat, prevData.values[index] ?? 0)
         if (!words) return prevData
 
         if (index < 0 || index + words.length > prevData.values.length) return prevData
@@ -315,17 +356,28 @@ const ModbusDebugger: React.FC = () => {
         const is32Bit = dataFormat === 'FLOAT' || dataFormat === 'UINT32'
 
         const rows: string[] = []
+        let skipped = 0
         for (let i = start; i <= end; i++) {
           if (is32Bit && i % 2 !== 0) continue
           const val = monitorData.values[i]
           const nextVal = monitorData.values[i + 1]
+          // Unread cells, and pairs missing their second register, are not copied.
+          if (val == null || (is32Bit && nextVal == null)) {
+            skipped++
+            continue
+          }
           rows.push(formatValue(val, nextVal, dataFormat))
         }
 
         if (rows.length > 0) {
           try {
             await navigator.clipboard.writeText(rows.join('\t'))
-            addLog('SYS', `Copied ${rows.length} items`)
+            addLog(
+              'SYS',
+              skipped
+                ? `Copied ${rows.length} items (${skipped} unread skipped)`
+                : `Copied ${rows.length} items`
+            )
           } catch (err) {
             console.error(err)
           }
@@ -420,11 +472,19 @@ const ModbusDebugger: React.FC = () => {
         const numValues = res.map((v) => (typeof v === 'boolean' ? (v ? 1 : 0) : v))
         setSelection(null)
         // Don't replace newer local edits or a newly selected range with a late response.
+        const discarded =
+          monitorDataRef.current === monitorData ? (monitorData?.editedAddresses.length ?? 0) : 0
         setMonitorData((prev) =>
           prev === monitorData
-            ? { startAddr: addrNum, values: numValues, editedAddresses: [] }
+            ? {
+                startAddr: addrNum,
+                values: numValues,
+                editedAddresses: [],
+                source: { fc: fcNum, at: Date.now() }
+              }
             : prev
         )
+        if (discarded > 0) addLog('SYS', `Discarded ${discarded} pending edits`)
         if (!silent)
           addLog(
             'SYS',
@@ -474,12 +534,7 @@ const ModbusDebugger: React.FC = () => {
 
       setSending(true)
       const execute = async () => {
-        // Honour the SELECTED write code. This used to re-derive it from the
-        // count (`count === 1 ? 6 : 16`), which silently ignored the user's
-        // choice and left 0x05 and 0x0F unreachable from the dropdown. Only a
-        // read code still falls back, since "write" was inferred in that case.
-        let writeFC = fcNum
-        if (!customFcMode && !WRITE_CODES.includes(fcNum)) writeFC = count === 1 ? 6 : 16
+        const writeFC = fcNum
 
         // Coil codes exchange booleans; register codes exchange 16-bit words.
         const isCoil = COIL_CODES.includes(writeFC)
@@ -503,7 +558,7 @@ const ModbusDebugger: React.FC = () => {
           )
 
         for (const run of runs) {
-          const words = run.map((a) => snapshot.values[a - snapshot.startAddr])
+          const words = run.map((a) => snapshot.values[a - snapshot.startAddr] ?? 0)
           const payload: number[] | boolean[] = isCoil ? words.map((v) => v !== 0) : words
           try {
             await window.modbusAPI.write({
@@ -646,6 +701,7 @@ const ModbusDebugger: React.FC = () => {
               onSelectionStart={handleSelectionStart}
               onSelectionEnter={handleSelectionEnter}
               onEdit={handleCellEdit}
+              readOnly={cellsReadOnly}
             />
           )
         })}
@@ -659,7 +715,8 @@ const ModbusDebugger: React.FC = () => {
     selection,
     handleSelectionStart,
     handleSelectionEnter,
-    handleCellEdit
+    handleCellEdit,
+    cellsReadOnly
   ])
   return (
     <div className="flex h-full w-full flex-col bg-background">
@@ -733,6 +790,7 @@ const ModbusDebugger: React.FC = () => {
           setDataFormat={setDataFormat}
           expanded={showLogs}
           writeMode={isWrite}
+          source={monitorData?.source ?? null}
         >
           {gridContent}
         </DataMonitor>

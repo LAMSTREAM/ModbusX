@@ -10,6 +10,8 @@ export interface DataMonitorProps {
   /** `showLogs` — drives the flex 2 vs 1 split against the log pane. */
   expanded: boolean
   writeMode: boolean
+  /** The read the grid shows, or null when nothing on screen was read. */
+  source: { fc: number; at: number } | null
   /** The memoized grid element, built in ModbusDebugger. */
   children: React.ReactNode
 }
@@ -32,11 +34,18 @@ const FORMAT_ITEM = cn(
   'dark:data-[state=on]:bg-action/22 dark:data-[state=on]:ring-action/40'
 )
 
+const pad = (n: number, width = 2): string => String(n).padStart(width, '0')
+const clockTime = (at: number): string => {
+  const d = new Date(at)
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`
+}
+
 const DataMonitor: React.FC<DataMonitorProps> = ({
   dataFormat,
   setDataFormat,
   expanded,
   writeMode,
+  source,
   children
 }) => {
   return (
@@ -51,6 +60,12 @@ const DataMonitor: React.FC<DataMonitorProps> = ({
           <span className="text-[13px] font-semibold text-foreground">
             {writeMode ? 'Write Buffer' : 'Data Monitor'}
           </span>
+          {source && (
+            <span className="ml-2 font-mono text-[11px] text-muted-foreground">
+              Read 0x{source.fc.toString(16).toUpperCase().padStart(2, '0')} @{' '}
+              {clockTime(source.at)}
+            </span>
+          )}
           {writeMode && (
             <p className="text-[11px] text-muted-foreground">
               Edit values, then Exec to write. Only edited cells are written.
