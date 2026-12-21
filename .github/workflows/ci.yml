@@ -1,0 +1,160 @@
+name: CI
+
+on:
+  push:
+    branches: [rust-gpui]
+  pull_request:
+    branches: [rust-gpui]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PACKAGER_VERSION: 0.11.8
+  # System libraries gpui needs to build on Linux.
+  LINUX_DEPS: >-
+    libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev
+    libvulkan-dev libfontconfig-dev libudev-dev pkg-config
+
+jobs:
+  check:
+    name: Format, Clippy, Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Every person-like field must hold the role value "ModbusX maintainers".
+      # Fails on any `@` in a tracked Cargo.toml (package and workspace authors
+      # included) or packager config, e.g. an email left by `cargo new`.
+      - name: Personal-data guard
+        run: |
+          ! git ls-files '*Cargo.toml' 'Packager.toml' 'packager.json' | xargs -r grep -n '@'
+
+      - name: Install Linux dependencies
+        run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS
+
+      # rust-toolchain.toml pins the version and the rustfmt/clippy components.
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace
+
+  build:
+    name: Build & Package (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            formats: nsis
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            formats: app,dmg
+            arch: arm64
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            formats: app,dmg
+            arch: x86_64
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            formats: deb,appimage
+
+    env:
+      T: ${{ matrix.target }}
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS
+
+      - name: Install Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install
+          rustup target add "$T"
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Install cargo-packager
+        shell: bash
+        run: cargo install cargo-packager --version "$CARGO_PACKAGER_VERSION" --locked
+
+      - name: Build
+        shell: bash
+        run: cargo build --release --target "$T"
+
+      # Same --target as the build, so the packager picks up that binary.
+      - name: Package
+        shell: bash
+        env:
+          # ubuntu-latest has no FUSE; let linuxdeploy/appimagetool self-extract.
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        run: cargo packager --release --target "$T" -f "${{ matrix.formats }}" --out-dir "dist/$T"
+
+      - name: Set up MSVC developer environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+
+      - name: Check architecture (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $headers = dumpbin /headers "target/$env:T/release/modbusx-rs.exe" | Out-String
+          if ($headers -notmatch '8664 machine \(x64\)') {
+            Write-Output $headers
+            Write-Error 'modbusx-rs.exe is not x64'
+            exit 1
+          }
+          Get-ChildItem "dist/$env:T" -Filter '*-setup.exe' -ErrorAction Stop | ForEach-Object { $_.FullName }
+
+      - name: Check architecture (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin=$(ls -d dist/"$T"/*.app)/Contents/MacOS/modbusx-rs
+          archs=$(lipo -archs "$bin")
+          echo "$bin: $archs"
+          test "$archs" = "${{ matrix.arch }}"
+          ls dist/"$T"/*.dmg
+
+      - name: Check architecture and maintainer (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          file "target/$T/release/modbusx-rs" | tee /dev/stderr | grep -q 'x86-64'
+          ls dist/"$T"/*.AppImage
+          deb=$(ls dist/"$T"/*.deb)
+          maintainer=$(dpkg-deb -f "$deb" Maintainer)
+          echo "Maintainer: $maintainer"
+          test "$maintainer" = "ModbusX maintainers"
+          case "$maintainer" in *@*) exit 1 ;; esac
+
+      - name: Upload packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: modbusx-rs-${{ matrix.target }}
+          path: dist/${{ matrix.target }}
+          if-no-files-found: error
