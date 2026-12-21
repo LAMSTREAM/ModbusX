@@ -1,0 +1,48 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "cargo build (debug)",
+      "type": "process",
+      "command": "cargo",
+      "args": ["build", "-p", "modbusx-rs"],
+      "problemMatcher": ["$rustc"],
+      "group": { "kind": "build", "isDefault": true },
+      "presentation": { "reveal": "silent", "clear": true }
+    },
+    {
+      "label": "cargo build (debug, driver)",
+      "type": "process",
+      "command": "cargo",
+      "args": ["build", "-p", "modbusx-rs", "--features", "driver"],
+      "problemMatcher": ["$rustc"],
+      "group": "build",
+      "presentation": { "reveal": "silent", "clear": true }
+    },
+    {
+      "label": "cargo build (release)",
+      "type": "process",
+      "command": "cargo",
+      "args": ["build", "-p", "modbusx-rs", "--release"],
+      "problemMatcher": ["$rustc"],
+      "group": "build",
+      "presentation": { "reveal": "silent", "clear": true }
+    },
+    {
+      "label": "cargo test",
+      "type": "process",
+      "command": "cargo",
+      "args": ["test", "--workspace"],
+      "problemMatcher": ["$rustc"],
+      "group": { "kind": "test", "isDefault": true }
+    },
+    {
+      "label": "cargo clippy",
+      "type": "process",
+      "command": "cargo",
+      "args": ["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
+      "problemMatcher": ["$rustc"],
+      "group": "build"
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      // Windows default: the MSVC debugger from the C/C++ extension (ms-vscode.cpptools).
+      // Reads the PDB that rustc writes, including the Rust natvis visualizers.
+      "name": "Debug ModbusX-rs (Windows)",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/target/debug/modbusx-rs.exe",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "environment": [{ "name": "RUST_BACKTRACE", "value": "1" }],
+      "console": "integratedTerminal",
+      "preLaunchTask": "cargo build (debug)"
+    },
+    {
+      // Debug build with the gpui-kit `driver` feature (in-process screenshots and input).
+      "name": "Debug ModbusX-rs + driver (Windows)",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/target/debug/modbusx-rs.exe",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "environment": [
+        { "name": "RUST_BACKTRACE", "value": "1" },
+        { "name": "GPUI_KIT_DRIVER", "value": "stdin" }
+      ],
+      "console": "integratedTerminal",
+      "preLaunchTask": "cargo build (debug, driver)"
+    },
+    {
+      // Optimised build (no debug info in release, so breakpoints won't bind); for checking speed.
+      "name": "Run ModbusX-rs release (Windows)",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/target/release/modbusx-rs.exe",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "preLaunchTask": "cargo build (release)"
+    },
+    {
+      // Cross-platform alternative; needs the CodeLLDB extension (vadimcn.vscode-lldb).
+      "name": "Debug ModbusX-rs (CodeLLDB)",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": {
+        "args": ["build", "-p", "modbusx-rs", "--bin", "modbusx-rs"],
+        "filter": { "name": "modbusx-rs", "kind": "bin" }
+      },
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "env": { "RUST_BACKTRACE": "1" }
+    },
+    {
+      // Debug the modbus-core unit tests.
+      "name": "Debug modbus-core tests (CodeLLDB)",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": {
+        "args": ["test", "-p", "modbus-core", "--no-run", "--lib"],
+        "filter": { "name": "modbus_core", "kind": "lib" }
+      },
+      "args": [],
+      "cwd": "${workspaceFolder}"
+    }
+  ]
+}

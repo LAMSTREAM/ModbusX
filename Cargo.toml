@@ -10,6 +10,11 @@ authors = ["ModbusX maintainers"]
 repository = "https://github.com/LAMSTREAM/ModbusX"
 publish = false
 
+[profile.dev.package."*"]
+# Optimise dependencies (gpui, gpui-kit, ...) in debug builds so the UI stays
+# responsive under the debugger; workspace crates stay at opt-level 0 for stepping.
+opt-level = 2
+
 [profile.release]
 # Phase 0 measured with `debug = 1`; the product ships without debug info.
 debug = false
