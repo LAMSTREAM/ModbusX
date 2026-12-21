@@ -41,6 +41,11 @@ export class ModbusClient {
   }
 
   async connect(options: ConnectionSettings): Promise<void> {
+    // Validate before touching the current link, so a bad field neither drops
+    // a working connection nor silently becomes a different value.
+    const slaveId = validateSlaveId(options?.slaveId)
+    const timeout = validateTimeout(options?.timeout)
+    const port = options?.mode === 'TCP' ? validatePort(options.port) : 502
     return this.mutex.run(async () => {
       // Close any previous client unconditionally and *wait* for it. Gating this
       // on `isOpen` leaks the handle when the port is still opening, and not
@@ -51,7 +56,7 @@ export class ModbusClient {
       if (oldClient) await this.closeQuietly(oldClient)
 
       const newClient = new ModbusRTU()
-      this.timeout = normaliseTimeout(options.timeout)
+      this.timeout = timeout
       newClient.setTimeout(this.timeout)
 
       try {
@@ -60,9 +65,9 @@ export class ModbusClient {
           // `setTimeout` only bounds requests, not the TCP handshake, so an
           // unreachable host would otherwise hang for the OS SYN timeout.
           await withTimeout(
-            newClient.connectTCP(options.ipAddress, { port: options.port || 502 }),
+            newClient.connectTCP(options.ipAddress, { port }),
             this.timeout,
-            `Timed out connecting to ${options.ipAddress}:${options.port || 502}`
+            `Timed out connecting to ${options.ipAddress}:${port}`
           )
           this.idleGapMs = defaultIdleGap()
         } else {
@@ -77,7 +82,7 @@ export class ModbusClient {
           this.idleGapMs = defaultIdleGap(baudRate)
         }
 
-        this.slaveId = options.slaveId || 1
+        this.slaveId = slaveId
         this.mode = options.mode
         newClient.setID(this.slaveId)
         this.client = newClient
@@ -103,6 +108,9 @@ export class ModbusClient {
     validateRead(params)
     return this.mutex.run(async () => {
       const client = this.requireClient()
+      if (this.mode === 'RTU' && this.slaveId === 0) {
+        throw new Error('Slave ID 0 is the RTU broadcast address; devices do not reply to reads')
+      }
 
       if (!STANDARD_READ_CODES.includes(params.functionCode)) {
         // Custom-FC read: same framing problem as a custom write, so it goes
@@ -386,10 +394,27 @@ function assertAddress(address: number): number {
   return address
 }
 
-function normaliseTimeout(timeout?: number): number {
-  return Number.isFinite(timeout) && (timeout as number) > 0
-    ? (timeout as number)
-    : DEFAULT_TIMEOUT_MS
+/** Slave ID 0-255; only a missing value defaults to 1 (0 is sent as typed). */
+function validateSlaveId(slaveId: unknown): number {
+  if (slaveId === undefined) return 1
+  if (!isInt(slaveId, 0, 255)) throw new Error(`Invalid slave ID: ${slaveId} (expected 0-255)`)
+  return slaveId
+}
+
+/** Response timeout in ms; a missing value means the default. */
+function validateTimeout(timeout: unknown): number {
+  if (timeout === undefined) return DEFAULT_TIMEOUT_MS
+  if (!isInt(timeout, 1, 2147483647)) {
+    throw new Error(`Invalid timeout: ${timeout} (expected an integer of at least 1 ms)`)
+  }
+  return timeout
+}
+
+/** TCP port 1-65535; a missing value means 502, an invalid one is refused. */
+function validatePort(port: unknown): number {
+  if (port === undefined) return 502
+  if (!isInt(port, 1, 65535)) throw new Error(`Invalid port: ${port} (expected 1-65535)`)
+  return port
 }
 
 function errorMessage(err: unknown): string {

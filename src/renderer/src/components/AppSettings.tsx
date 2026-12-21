@@ -1,6 +1,7 @@
 import React, { useId, useState } from 'react'
 import { Settings2, X } from 'lucide-react'
 import type { ThemePreference } from '../hooks/useTheme'
+import { MIN_AUTO_READ_INTERVAL } from '../lib/modbus-config'
 import { CONTROL, LABEL } from '../lib/ui-density'
 import { cn } from '../lib/utils'
 import { Button } from './ui/button'
@@ -28,6 +29,7 @@ const AppSettings: React.FC<AppSettingsProps> = ({
 }) => {
   const [open, setOpen] = useState(false)
   const [intervalValue, setIntervalValue] = useState(String(autoReadInterval))
+  const [baseValue, setBaseValue] = useState(String(addrBase))
   const id = useId()
 
   return (
@@ -36,6 +38,7 @@ const AppSettings: React.FC<AppSettingsProps> = ({
       open={open}
       onOpenChange={(next) => {
         setIntervalValue(String(autoReadInterval))
+        setBaseValue(String(addrBase))
         setOpen(next)
       }}
     >
@@ -99,7 +102,7 @@ const AppSettings: React.FC<AppSettingsProps> = ({
             <Input
               id={`${id}-interval`}
               type="number"
-              min={1}
+              min={MIN_AUTO_READ_INTERVAL}
               max={2147483647}
               step={1}
               className={cn(CONTROL, 'w-full font-mono')}
@@ -107,14 +110,18 @@ const AppSettings: React.FC<AppSettingsProps> = ({
               onChange={(e) => {
                 setIntervalValue(e.target.value)
                 const interval = Number(e.target.value)
-                if (Number.isInteger(interval) && interval >= 1 && interval <= 2147483647) {
+                if (
+                  Number.isInteger(interval) &&
+                  interval >= MIN_AUTO_READ_INTERVAL &&
+                  interval <= 2147483647
+                ) {
                   setAutoReadInterval(interval)
                 }
               }}
               onBlur={() => setIntervalValue(String(autoReadInterval))}
             />
             <p className="mt-1 text-[11px] text-muted-foreground">
-              Applies immediately, including during auto-read.
+              Minimum {MIN_AUTO_READ_INTERVAL} ms. Applies immediately, including during auto-read.
             </p>
           </div>
           <div className="border-t pt-3">
@@ -124,11 +131,17 @@ const AppSettings: React.FC<AppSettingsProps> = ({
             <Input
               id={`${id}-base`}
               type="number"
+              min={0}
               step={1}
               className={cn(CONTROL, 'w-full font-mono')}
-              value={addrBase}
+              value={baseValue}
               aria-describedby={`${id}-base-help`}
-              onChange={(e) => setAddrBase(parseInt(e.target.value, 10) || 0)}
+              onChange={(e) => {
+                setBaseValue(e.target.value)
+                // Whole numbers >= 0 only; anything else is left unapplied.
+                if (/^\d+$/.test(e.target.value.trim())) setAddrBase(parseInt(e.target.value, 10))
+              }}
+              onBlur={() => setBaseValue(String(addrBase))}
             />
             <p id={`${id}-base-help`} className="mt-2 text-[11px] text-muted-foreground">
               Display address that maps to wire address 0. Use 0 for protocol addresses, or 1 for

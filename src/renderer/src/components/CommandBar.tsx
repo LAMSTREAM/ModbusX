@@ -5,6 +5,7 @@ import {
   getDirectionError,
   getReadRangeError,
   getWriteRangeError,
+  parseCount,
   parseFC,
   toWireAddress
 } from '../lib/modbus-format'
@@ -29,6 +30,8 @@ export interface CommandBarProps {
   setCustomDirection: (v: 'read' | 'write') => void
   /** Number of grid cells edited and not yet written. */
   editedCount: number
+  /** RTU mode with slave ID 0: reads are refused (broadcast gets no reply). */
+  rtuBroadcast: boolean
   address: string
   setAddress: (v: string) => void
   countParam: string
@@ -67,6 +70,7 @@ const CommandBar: React.FC<CommandBarProps> = ({
   customDirection,
   setCustomDirection,
   editedCount,
+  rtuBroadcast,
   address,
   setAddress,
   countParam,
@@ -85,7 +89,7 @@ const CommandBar: React.FC<CommandBarProps> = ({
   onMainAction
 }) => {
   const wireAddr = toWireAddress(address, addrFormat, addrBase)
-  const count = Number(countParam)
+  const count = parseCount(countParam)
   const isRead = !writeMode
 
   const addrError = Number.isNaN(wireAddr)
@@ -108,11 +112,16 @@ const CommandBar: React.FC<CommandBarProps> = ({
         : getDirectionError(fc, writeMode)
   const rangeError = (isRead ? getReadRangeError : getWriteRangeError)(fc, wireAddr, count)
   const countError = emptyCustomFc || fcError || addrError ? null : rangeError
-  const invalid = Boolean(emptyCustomFc || fcError || addrError || countError)
+  const slaveError =
+    isRead && rtuBroadcast
+      ? 'Slave ID 0 is the RTU broadcast address; devices do not reply to reads'
+      : null
+  const invalid = Boolean(emptyCustomFc || fcError || addrError || countError || slaveError)
   const errors = [
     fcError && `Function: ${fcError}`,
     addrError && `Address: ${addrError}`,
     countError && `Count / range: ${countError}`,
+    slaveError,
     operationError
   ].filter(Boolean)
   const submitOnEnter = (e: React.KeyboardEvent): void => {
@@ -272,7 +281,9 @@ const CommandBar: React.FC<CommandBarProps> = ({
           <Button
             onClick={onMainAction}
             disabled={!connected || sending || invalid}
-            title={invalid ? (fcError ?? addrError ?? countError ?? undefined) : undefined}
+            title={
+              invalid ? (fcError ?? addrError ?? countError ?? slaveError ?? undefined) : undefined
+            }
             className="h-9 flex-1 border-0 bg-action font-semibold text-action-foreground hover:bg-action/90"
           >
             {sending ? (

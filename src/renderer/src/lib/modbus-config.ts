@@ -60,44 +60,98 @@ const LEGACY_FORMATS: Record<string, DataFormat> = {
   DEC_S: 'SINT16'
 }
 
+/** Shortest auto-read interval accepted, in ms. */
+export const MIN_AUTO_READ_INTERVAL = 50
+const MAX_TIMER_MS = 2147483647
+
+const DATA_FORMATS: DataFormat[] = ['BIN', 'HEX', 'UINT16', 'SINT16', 'UINT32', 'FLOAT', 'ASCII']
+
+const defaultConfig = (): SavedConfig => ({
+  settings: { ...DEFAULT_SETTINGS },
+  standardFc: '3',
+  customFcValue: '',
+  address: '0',
+  addrFormat: 'DEC',
+  addrBase: 0,
+  countParam: '10',
+  dataFormat: 'UINT16',
+  customFcMode: false,
+  autoReadInterval: DEFAULT_AUTO_READ_INTERVAL,
+  showRawLog: false
+})
+
+const isInt = (v: unknown, min: number, max: number): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** Each connection field is checked on its own; a bad one falls back alone. */
+const loadSettings = (raw: unknown): ConnectionSettings => {
+  const d = DEFAULT_SETTINGS
+  const r = isRecord(raw) ? raw : {}
+  return {
+    mode: r.mode === 'RTU' || r.mode === 'TCP' ? r.mode : d.mode,
+    slaveId: isInt(r.slaveId, 0, 255) ? r.slaveId : d.slaveId,
+    timeout: isInt(r.timeout, 1, MAX_TIMER_MS) ? r.timeout : d.timeout,
+    ipAddress: typeof r.ipAddress === 'string' ? r.ipAddress : d.ipAddress,
+    port: isInt(r.port, 1, 65535) ? r.port : d.port,
+    serialPort: typeof r.serialPort === 'string' ? r.serialPort : d.serialPort,
+    baudRate: isInt(r.baudRate, 1, Number.MAX_SAFE_INTEGER) ? r.baudRate : d.baudRate,
+    dataBits: r.dataBits === 7 || r.dataBits === 8 ? r.dataBits : d.dataBits,
+    parity: r.parity === 'none' || r.parity === 'even' || r.parity === 'odd' ? r.parity : d.parity,
+    stopBits: r.stopBits === 1 || r.stopBits === 2 ? r.stopBits : d.stopBits
+  }
+}
+
+/**
+ * Load the saved config, validating every field with its own fallback, so one
+ * corrupt or hand-edited value cannot reach the UI or the wire. Always returns
+ * fresh objects; the defaults are never shared.
+ */
 export const loadConfig = (): SavedConfig => {
+  const config = defaultConfig()
   try {
     const saved = localStorage.getItem(STORAGE_KEY)
-    if (saved) {
-      const parsed = JSON.parse(saved)
-      return {
-        // `addrBase` post-dates the first schema, so a config written before it
-        // existed has no key at all. Default it rather than letting `undefined`
-        // reach the arithmetic.
-        addrBase: 0,
-        ...parsed,
-        autoReadInterval:
-          Number.isInteger(parsed.autoReadInterval) &&
-          parsed.autoReadInterval >= 1 &&
-          parsed.autoReadInterval <= 2147483647
-            ? parsed.autoReadInterval
-            : DEFAULT_AUTO_READ_INTERVAL,
-        // DEC_U/DEC_S were renamed to UINT16/SINT16. A config saved under the
-        // old names would otherwise select nothing and render every cell blank.
-        dataFormat: LEGACY_FORMATS[parsed.dataFormat] ?? parsed.dataFormat,
-        settings: { ...DEFAULT_SETTINGS, ...parsed.settings }
-      }
+    if (!saved) return config
+    const parsed: unknown = JSON.parse(saved)
+    if (!isRecord(parsed)) return config
+    const str = (v: unknown, fallback: string): string => (typeof v === 'string' ? v : fallback)
+    const bool = (v: unknown, fallback: boolean): boolean => (typeof v === 'boolean' ? v : fallback)
+    // DEC_U/DEC_S were renamed to UINT16/SINT16. A config saved under the
+    // old names would otherwise select nothing and render every cell blank.
+    const format =
+      typeof parsed.dataFormat === 'string'
+        ? (LEGACY_FORMATS[parsed.dataFormat] ?? parsed.dataFormat)
+        : undefined
+    return {
+      settings: loadSettings(parsed.settings),
+      standardFc: FUNCTION_CODES.some((fc) => fc.value === parsed.standardFc)
+        ? (parsed.standardFc as string)
+        : config.standardFc,
+      customFcValue: str(parsed.customFcValue, config.customFcValue),
+      address: str(parsed.address, config.address),
+      addrFormat:
+        parsed.addrFormat === 'HEX' || parsed.addrFormat === 'DEC'
+          ? parsed.addrFormat
+          : config.addrFormat,
+      // `addrBase` post-dates the first schema, so an old config has no key.
+      addrBase: isInt(parsed.addrBase, 0, Number.MAX_SAFE_INTEGER)
+        ? parsed.addrBase
+        : config.addrBase,
+      countParam: str(parsed.countParam, config.countParam),
+      dataFormat: DATA_FORMATS.includes(format as DataFormat)
+        ? (format as DataFormat)
+        : config.dataFormat,
+      customFcMode: bool(parsed.customFcMode, config.customFcMode),
+      autoReadInterval: isInt(parsed.autoReadInterval, MIN_AUTO_READ_INTERVAL, MAX_TIMER_MS)
+        ? parsed.autoReadInterval
+        : config.autoReadInterval,
+      showRawLog: bool(parsed.showRawLog, config.showRawLog)
     }
   } catch (e) {
     console.error('Failed to load config:', e)
-  }
-  return {
-    settings: DEFAULT_SETTINGS,
-    standardFc: '3',
-    customFcValue: '',
-    address: '0',
-    addrFormat: 'DEC',
-    addrBase: 0,
-    countParam: '10',
-    dataFormat: 'UINT16',
-    customFcMode: false,
-    autoReadInterval: DEFAULT_AUTO_READ_INTERVAL,
-    showRawLog: false
+    return config
   }
 }
 

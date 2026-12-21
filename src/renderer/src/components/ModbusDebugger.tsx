@@ -27,6 +27,7 @@ import {
   getReadRangeError,
   getWriteRangeError,
   minDelay,
+  parseCount,
   parseFC,
   parseValue,
   toWireAddress
@@ -57,9 +58,12 @@ interface MonitorData {
 // Re-declaring a structurally different shape here made the two augmentations
 // disagree (TS2717) and collapsed `subscribeRawLog` to `never` at its call site.
 
+const RTU_BROADCAST_READ = 'Slave ID 0 is the RTU broadcast address; devices do not reply to reads'
+
 // --- Main Component ---
 const ModbusDebugger: React.FC = () => {
-  const initialConfig = loadConfig()
+  // Read once on mount; loadConfig parses and validates the whole saved config.
+  const [initialConfig] = useState(loadConfig)
   const { themePreference, setThemePreference } = useTheme()
 
   // State
@@ -109,7 +113,9 @@ const ModbusDebugger: React.FC = () => {
   const fcNum = parseFC(effectiveFc)
   const isWrite = customFcMode ? customDirection === 'write' : WRITE_CODES.includes(fcNum)
   const writeAddress = toWireAddress(address, addrFormat, addrBase)
-  const writeCount = Number(countParam)
+  const writeCount = parseCount(countParam)
+  // RTU slave 0 is a broadcast: devices never answer it, so a read can only time out.
+  const rtuBroadcast = settings.mode === 'RTU' && settings.slaveId === 0
   const writeRangeError = getWriteRangeError(fcNum, writeAddress, writeCount)
 
   // Both reads and writes start with local blocks, without a device request.
@@ -165,7 +171,11 @@ const ModbusDebugger: React.FC = () => {
       autoReadInterval,
       showRawLog
     }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(config))
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(config))
+    } catch (e) {
+      console.warn('Failed to save config:', e)
+    }
   }, [
     settings,
     standardFc,
@@ -227,6 +237,7 @@ const ModbusDebugger: React.FC = () => {
       if (
         busyRef.current ||
         isWrite ||
+        rtuBroadcast ||
         getReadRangeError(parseFC(effectiveFc), writeAddress, writeCount)
       )
         return
@@ -390,9 +401,10 @@ const ModbusDebugger: React.FC = () => {
       const addrNum = toWireAddress(address, addrFormat, addrBase)
       let fcNum = parseFC(effectiveFc)
       if (!customFcMode && ![1, 2, 3, 4].includes(fcNum)) fcNum = 3
-      const count = Number(countParam)
+      const count = parseCount(countParam)
       const rangeError = getReadRangeError(fcNum, addrNum, count)
       if (rangeError) throw new Error(rangeError)
+      if (rtuBroadcast) throw new Error(RTU_BROADCAST_READ)
 
       if (!silent) setSending(true)
       const execute = async () => {
@@ -436,7 +448,7 @@ const ModbusDebugger: React.FC = () => {
     const snapshot = monitorData
     try {
       const startAddr = toWireAddress(address, addrFormat, addrBase)
-      const count = Number(countParam)
+      const count = parseCount(countParam)
       const fcNum = parseFC(effectiveFc)
       const rangeError = getWriteRangeError(fcNum, startAddr, count)
       if (rangeError) throw new Error(rangeError)
@@ -578,6 +590,16 @@ const ModbusDebugger: React.FC = () => {
     setAddress(!isNaN(val) ? val.toString(nextFmt === 'HEX' ? 16 : 10).toUpperCase() : '0')
   }
 
+  const changeAddrBase = (base: number): void => {
+    if (base === addrBase) return
+    setAddrBase(base)
+    const wire = toWireAddress(address, addrFormat, base)
+    addLog(
+      'SYS',
+      `Address base changed: Address ${address} now means wire ${Number.isNaN(wire) ? '—' : wire}`
+    )
+  }
+
   const updateInfo = <K extends keyof ConnectionSettings>(k: K, v: ConnectionSettings[K]): void =>
     setSettings((p) => ({ ...p, [k]: v }))
   const preventEnter = (e: React.KeyboardEvent) => {
@@ -644,7 +666,7 @@ const ModbusDebugger: React.FC = () => {
       <TitleBar>
         <AppSettings
           addrBase={addrBase}
-          setAddrBase={setAddrBase}
+          setAddrBase={changeAddrBase}
           themePreference={themePreference}
           setThemePreference={setThemePreference}
           autoReadInterval={autoReadInterval}
@@ -678,6 +700,7 @@ const ModbusDebugger: React.FC = () => {
             customFcValue={customFcValue}
             setCustomFcValue={setCustomFcValue}
             customDirection={customDirection}
+            rtuBroadcast={rtuBroadcast}
             setCustomDirection={setCustomDirection}
             editedCount={monitorData?.editedAddresses.length ?? 0}
             address={address}

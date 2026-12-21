@@ -1,3 +1,4 @@
+import type { ConnectionSettings } from '../../../modbus/modbus'
 import type { AddressFormat, DataFormat } from './modbus-config'
 
 export const minDelay = async <T>(promise: Promise<T>, ms = 200): Promise<T> => {
@@ -18,12 +19,43 @@ export const formatAddress = (addr: number, fmt: AddressFormat, base = 0): strin
 
 /**
  * Parse what the user typed into a wire address, undoing the base offset.
- * Returns NaN when the text is not a valid number in the current radix, which
- * is what the caller checks before sending anything.
+ * The WHOLE text must be a number in the current radix (DEC digits, or HEX
+ * digits with an optional 0x); anything else, such as "1e3" or "12G4", is NaN,
+ * which the caller checks before sending anything.
  */
 export const toWireAddress = (text: string, fmt: AddressFormat, base = 0): number => {
-  const parsed = parseInt(text, fmt === 'HEX' ? 16 : 10)
-  return Number.isNaN(parsed) ? NaN : parsed - base
+  const s = String(text).trim()
+  if (fmt === 'HEX') {
+    if (!/^(0x)?[0-9a-f]+$/i.test(s)) return NaN
+    return parseInt(s.replace(/^0x/i, ''), 16) - base
+  }
+  if (!/^\d+$/.test(s)) return NaN
+  return parseInt(s, 10) - base
+}
+
+/** Count text: decimal digits only, otherwise NaN ("1e1" is not a count). */
+export const parseCount = (text: string): number => {
+  const s = String(text).trim()
+  return /^\d+$/.test(s) ? parseInt(s, 10) : NaN
+}
+
+export interface ConnectionFieldErrors {
+  slaveId?: string
+  timeout?: string
+  port?: string
+}
+
+/** Field-level checks the Connect button waits on; main repeats them. */
+export const getConnectionFieldErrors = (settings: ConnectionSettings): ConnectionFieldErrors => {
+  const isInt = (v: unknown, min: number, max: number): boolean =>
+    typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max
+  const errors: ConnectionFieldErrors = {}
+  if (!isInt(settings.slaveId, 0, 255)) errors.slaveId = 'Slave ID must be an integer 0-255'
+  if (!isInt(settings.timeout, 1, 2147483647))
+    errors.timeout = 'Timeout must be a whole number of at least 1 ms'
+  if (settings.mode === 'TCP' && !isInt(settings.port, 1, 65535))
+    errors.port = 'Port must be an integer 1-65535'
+  return errors
 }
 
 export const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -237,10 +269,12 @@ export const parseValue = (text: string, format: DataFormat, prev = 0): number[]
       return [(n >>> 16) & 0xffff, n & 0xffff]
     }
     case 'FLOAT': {
-      const n = Number(s)
-      if (!Number.isFinite(n)) return null
+      // A decimal float literal only: Number() would also take "0x10" and
+      // "0b11", and a value beyond float32 range would store Infinity.
+      if (!/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(s)) return null
       const view = new DataView(new ArrayBuffer(4))
-      view.setFloat32(0, n, false)
+      view.setFloat32(0, Number(s), false)
+      if (!Number.isFinite(view.getFloat32(0, false))) return null
       return [view.getUint16(0, false), view.getUint16(2, false)]
     }
     case 'UINT16':

@@ -10,6 +10,14 @@ import SerialFraming from './SerialFraming'
 import BaudRateSelect from './BaudRateSelect'
 import { cn } from '../lib/utils'
 import { CONTROL, CONTROL_QUIET, LABEL } from '../lib/ui-density'
+import { getConnectionFieldErrors } from '../lib/modbus-format'
+
+/** Typed text as a number with no coercion: '' and partial input stay NaN. */
+const fieldNumber = (text: string): number => (text.trim() === '' ? NaN : Number(text))
+/** NaN shows as an empty field rather than the text "NaN". */
+const fieldText = (n: number | undefined): string | number =>
+  n === undefined || Number.isNaN(n) ? '' : n
+const INVALID = 'border-destructive focus-visible:border-destructive'
 
 export interface SettingsBarProps {
   settings: ConnectionSettings
@@ -37,6 +45,9 @@ const SettingsBar: React.FC<SettingsBarProps> = ({
   preventEnter
 }) => {
   const locked = connected || sending
+  const fieldErrors = getConnectionFieldErrors(settings)
+  const fieldErrorText = Object.values(fieldErrors).join('; ')
+  const connectBlocked = !connected && fieldErrorText !== ''
 
   return (
     <section aria-label="Connection" className="p-2">
@@ -86,8 +97,11 @@ const SettingsBar: React.FC<SettingsBarProps> = ({
             disabled={locked}
             min={0}
             max={255}
-            value={settings.slaveId}
-            onValueChange={(value) => updateInfo('slaveId', parseInt(value, 10))}
+            aria-invalid={Boolean(fieldErrors.slaveId)}
+            title={fieldErrors.slaveId}
+            className={cn(fieldErrors.slaveId && INVALID)}
+            value={fieldText(settings.slaveId)}
+            onValueChange={(value) => updateInfo('slaveId', fieldNumber(value))}
             onKeyDown={preventEnter}
           />
         </div>
@@ -98,11 +112,14 @@ const SettingsBar: React.FC<SettingsBarProps> = ({
           <StepperInput
             id="connection-timeout"
             stepperLabel="timeout"
-            min={0}
+            min={1}
             step={1}
             disabled={locked}
-            value={settings.timeout ?? 1000}
-            onValueChange={(value) => updateInfo('timeout', parseInt(value, 10) || 0)}
+            aria-invalid={Boolean(fieldErrors.timeout)}
+            title={fieldErrors.timeout}
+            className={cn(fieldErrors.timeout && INVALID)}
+            value={fieldText(settings.timeout)}
+            onValueChange={(value) => updateInfo('timeout', fieldNumber(value))}
             onKeyDown={preventEnter}
           />
         </div>
@@ -188,13 +205,15 @@ const SettingsBar: React.FC<SettingsBarProps> = ({
               </Label>
               <Input
                 id="connection-port"
-                className={cn(CONTROL, 'w-full font-mono')}
+                className={cn(CONTROL, 'w-full font-mono', fieldErrors.port && INVALID)}
                 disabled={locked}
                 type="number"
                 min={1}
                 max={65535}
-                value={settings.port}
-                onChange={(e) => updateInfo('port', parseInt(e.target.value))}
+                aria-invalid={Boolean(fieldErrors.port)}
+                title={fieldErrors.port}
+                value={fieldText(settings.port)}
+                onChange={(e) => updateInfo('port', fieldNumber(e.target.value))}
                 onKeyDown={preventEnter}
               />
             </div>
@@ -203,7 +222,8 @@ const SettingsBar: React.FC<SettingsBarProps> = ({
 
         <Button
           onClick={onConnect}
-          disabled={sending}
+          disabled={sending || connectBlocked}
+          title={connectBlocked ? fieldErrorText : undefined}
           className={cn(
             'h-9 w-full self-end font-semibold',
             connected && 'bg-destructive text-destructive-foreground hover:bg-destructive/90'
