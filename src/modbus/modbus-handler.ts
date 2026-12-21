@@ -21,11 +21,5 @@ export const modbusHandler: IModbusAPI = {
     ipcRenderer.on('modbus-raw-log', handler)
     const unsubscribe = () => ipcRenderer.removeListener('modbus-raw-log', handler)
     return unsubscribe
-  },
-
-  unsubscribeRawLog: (unsubscribe) => {
-    if (typeof unsubscribe === 'function') {
-      unsubscribe()
-    }
   }
 }

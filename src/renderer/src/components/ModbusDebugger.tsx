@@ -204,15 +204,7 @@ const ModbusDebugger: React.FC = () => {
       if (log.rx) addLog('RX', `[${ts}] ${buf2hex(log.rx)}`)
     })
 
-    // Cleanup
-    return () => {
-      if (typeof unsubscribe === 'function') {
-        unsubscribe()
-      } else if (window.modbusAPI.unsubscribeRawLog) {
-        // Legacy fallback
-        window.modbusAPI.unsubscribeRawLog(() => {})
-      }
-    }
+    return unsubscribe
   }, [addLog])
 
   // Auto-scroll logs

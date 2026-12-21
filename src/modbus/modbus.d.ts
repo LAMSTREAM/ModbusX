@@ -47,11 +47,4 @@ export interface IModbusAPI {
   scanSerialPorts: () => Promise<{ path: string; manufacturer?: string }[]>
 
   subscribeRawLog: (callback: (log: ModbusRawLog) => void) => () => void
-  unsubscribeRawLog: (unsubscribe: () => void) => void
-}
-
-declare global {
-  interface Window {
-    modbusAPI: IModbusAPI
-  }
 }

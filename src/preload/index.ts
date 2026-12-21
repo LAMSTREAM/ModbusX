@@ -1,13 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { electronAPI } from '@electron-toolkit/preload'
 import { modbusHandler } from '../modbus/modbus-handler'
-
-// Custom APIs for renderer
-const api = {}
+import type { IWindowAPI } from './window-api'
 
 // Window controls for the renderer-drawn title bar (the window is frameless on
 // Windows and Linux, hiddenInset on macOS).
-const windowAPI = {
+const windowAPI: IWindowAPI = {
   minimize: (): void => ipcRenderer.send('window:minimize'),
   toggleMaximize: (): void => ipcRenderer.send('window:toggle-maximize'),
   close: (): void => ipcRenderer.send('window:close'),
@@ -21,27 +18,10 @@ const windowAPI = {
   platform: process.platform
 }
 
-// Use `contextBridge` APIs to expose Electron APIs to
-// renderer only if context isolation is enabled, otherwise
-// just add to the DOM global.
-if (process.contextIsolated) {
-  try {
-    contextBridge.exposeInMainWorld('electron', electronAPI)
-    contextBridge.exposeInMainWorld('api', api)
-    contextBridge.exposeInMainWorld('modbusAPI', modbusHandler)
-    contextBridge.exposeInMainWorld('windowAPI', windowAPI)
-  } catch (error) {
-    console.error(error)
-  }
-} else {
-  // @ts-ignore (define in dts)
-  window.electron = electronAPI
-  // @ts-ignore (define in dts)
-  window.api = api
-  // @ts-ignore (define in dts)
-  window.modbusAPI = modbusHandler
-  // @ts-ignore (define in dts)
-  window.windowAPI = windowAPI
+// Context isolation is always on, so the APIs are exposed through contextBridge.
+try {
+  contextBridge.exposeInMainWorld('modbusAPI', modbusHandler)
+  contextBridge.exposeInMainWorld('windowAPI', windowAPI)
+} catch (error) {
+  console.error(error)
 }
-
-export type WindowAPI = typeof windowAPI

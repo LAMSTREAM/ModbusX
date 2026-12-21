@@ -1,10 +1,9 @@
-import { ElectronAPI } from '@electron-toolkit/preload'
-import { IModbusAPI } from '../modbus/modbus'
+import type { IModbusAPI } from '../modbus/modbus'
+import type { IWindowAPI } from './window-api'
 
 declare global {
   interface Window {
-    electron: ElectronAPI
-    api: unknown
     modbusAPI: IModbusAPI
+    windowAPI: IWindowAPI
   }
 }
