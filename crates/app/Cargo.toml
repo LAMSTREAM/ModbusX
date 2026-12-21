@@ -33,7 +33,15 @@ authors = ["ModbusX maintainers"]
 category = "DeveloperTool"
 description = "Modbus RTU/TCP debugger (GPUI experiment)"
 out-dir = "../../dist"
-icons = ["../../assets/icons/icon.png"]
+# One PNG per size; the @2x file is 1024 px. cargo-packager's icns encoder
+# only accepts sizes it can map to an icon type (a bare 1024 png has none).
+icons = [
+  "../../assets/icons/32x32.png",
+  "../../assets/icons/128x128.png",
+  "../../assets/icons/256x256.png",
+  "../../assets/icons/512x512.png",
+  "../../assets/icons/512x512@2x.png",
+]
 binaries = [{ path = "modbusx-rs", main = true }]
 
 [package.metadata.packager.deb]
