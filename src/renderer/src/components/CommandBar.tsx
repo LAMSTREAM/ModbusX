@@ -308,23 +308,22 @@ const CommandBar: React.FC<CommandBarProps> = ({
           />
         </div>
         <div className="flex items-center gap-2 self-end">
+          {/* Always rendered so the row keeps its shape: in the write direction Auto
+              is disabled rather than removed, except while auto-read is already on,
+              when it stays enabled as Stop. */}
           <div className="w-20 shrink-0">
-            {(isRead || customFcMode) && (
-              <Button
-                onClick={() => setAutoRead(!autoRead)}
-                disabled={!connected || ((writeMode || invalid) && !autoRead)}
-                title={writeMode ? 'Auto-read only runs in the read direction' : undefined}
-                className={cn(
-                  'h-9 w-full border-0 font-semibold',
-                  autoRead
-                    ? 'bg-success text-success-foreground hover:bg-success/90'
-                    : CONTROL_QUIET
-                )}
-              >
-                {autoRead ? <Square size={12} /> : <Play size={12} />}
-                {autoRead ? 'Stop' : 'Auto'}
-              </Button>
-            )}
+            <Button
+              onClick={() => setAutoRead(!autoRead)}
+              disabled={!connected || ((writeMode || invalid) && !autoRead)}
+              title={writeMode ? 'Auto-read only runs in the read direction' : undefined}
+              className={cn(
+                'h-9 w-full border-0 font-semibold',
+                autoRead ? 'bg-success text-success-foreground hover:bg-success/90' : CONTROL_QUIET
+              )}
+            >
+              {autoRead ? <Square size={12} /> : <Play size={12} />}
+              {autoRead ? 'Stop' : 'Auto'}
+            </Button>
           </div>
           <Button
             onClick={onMainAction}
