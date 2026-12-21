@@ -153,7 +153,10 @@ const CommandBar: React.FC<CommandBarProps> = ({
 
   return (
     <section aria-label="Request" className="border-t">
-      <div className="grid grid-cols-[minmax(260px,1.4fr)_minmax(140px,1fr)_80px_196px] items-start gap-2 p-2">
+      {/* The last track holds Auto (80px), an 8px gap and Exec. Exec gets 160px:
+          its longest label, "Exec · Broadcast" with the arrow, needs 150px; the rest
+          is slack for other fonts and display scaling. */}
+      <div className="grid grid-cols-[minmax(260px,1.4fr)_minmax(140px,1fr)_80px_248px] items-start gap-2 p-2">
         <div className="min-w-0">
           <Label htmlFor="request-function" className={LABEL}>
             Function
