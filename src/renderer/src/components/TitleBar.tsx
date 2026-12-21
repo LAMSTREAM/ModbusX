@@ -60,7 +60,7 @@ const TitleBar: React.FC<TitleBarProps> = ({ children }) => {
               type="button"
               aria-label="Minimize"
               onClick={() => window.windowAPI?.minimize()}
-              className="inline-flex w-11 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className="inline-flex w-11 items-center justify-center text-muted-foreground transition-colors focus-visible:outline-2 focus-visible:outline-ring hover:bg-muted hover:text-foreground"
             >
               <Minus size={15} strokeWidth={2} />
             </button>
@@ -68,7 +68,7 @@ const TitleBar: React.FC<TitleBarProps> = ({ children }) => {
               type="button"
               aria-label={maximized ? 'Restore' : 'Maximize'}
               onClick={() => window.windowAPI?.toggleMaximize()}
-              className="inline-flex w-11 items-center justify-center text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className="inline-flex w-11 items-center justify-center text-muted-foreground transition-colors focus-visible:outline-2 focus-visible:outline-ring hover:bg-muted hover:text-foreground"
             >
               {maximized ? (
                 <Copy size={13} strokeWidth={2} className="-scale-x-100" />
@@ -82,7 +82,7 @@ const TitleBar: React.FC<TitleBarProps> = ({ children }) => {
               // The only control that gets a colour on hover, matching the
               // platform convention that close is the destructive one.
               onClick={() => window.windowAPI?.close()}
-              className="inline-flex w-11 items-center justify-center text-muted-foreground transition-colors hover:bg-destructive hover:text-destructive-foreground"
+              className="inline-flex w-11 items-center justify-center text-muted-foreground transition-colors focus-visible:outline-2 focus-visible:outline-ring hover:bg-destructive hover:text-destructive-foreground"
             >
               <X size={15} strokeWidth={2} />
             </button>

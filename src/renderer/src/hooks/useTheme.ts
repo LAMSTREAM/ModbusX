@@ -18,6 +18,15 @@ const storedTheme = (): ThemePreference => {
   }
 }
 
+/** Sets `<html data-theme>` synchronously, before React mounts. */
+export function applyInitialTheme(): void {
+  const preference = storedTheme()
+  document.documentElement.setAttribute(
+    'data-theme',
+    preference === 'system' ? systemTheme() : preference
+  )
+}
+
 interface UseTheme {
   /** The theme actually in effect. */
   theme: Theme
