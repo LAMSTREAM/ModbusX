@@ -85,7 +85,8 @@ const LogPane: React.FC<LogPaneProps> = ({
         // bg-card, which is the Data Monitor panel's fill, not this one's.
         // Without the override the Logs panel would silently change colour.
         'flex min-h-0 min-w-0 flex-col gap-0 overflow-hidden rounded-lg border border-border bg-background py-0 shadow-none transition-[flex]',
-        showLogs ? 'flex-1' : 'flex-[0_0_36px]'
+        // Collapsed: the 36px header plus the card's 1px top and bottom borders.
+        showLogs ? 'flex-1' : 'flex-[0_0_38px]'
       )}
     >
       <div
@@ -99,6 +100,14 @@ const LogPane: React.FC<LogPaneProps> = ({
           onClick={() => setShowLogs(!showLogs)}
           aria-expanded={showLogs}
           aria-controls={listId}
+          // The latest message is truncated here; the title holds all of it.
+          title={
+            visible.length > 0 && !showLogs
+              ? [visible[visible.length - 1].msg, visible[visible.length - 1].detail]
+                  .filter(Boolean)
+                  .join(': ')
+              : undefined
+          }
           className="min-w-0 flex-1 truncate text-left text-[11px] font-bold tracking-wide text-foreground focus-visible:outline-2 focus-visible:outline-ring"
         >
           LOGS
