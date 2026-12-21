@@ -4,6 +4,24 @@ ModbusX is a cross-platform desktop debugger for Modbus devices, built with Elec
 
 ---
 
+## Screenshots
+
+Reading 30 holding registers over Modbus TCP, with the raw request and response frames in the log:
+
+![Reading holding registers in the light theme](docs/screenshots/read-light.png)
+
+The same read in the dark theme:
+
+![Reading holding registers in the dark theme](docs/screenshots/read-dark.png)
+
+Writing with 0x10: two cells have been edited, the status line counts them, and only those two registers will be sent:
+
+![Two edited cells pending a 0x10 write](docs/screenshots/write-light.png)
+
+The screenshots were taken against the bundled simulator (`node scripts/modbus-sim.js`), so the register values are its test pattern.
+
+---
+
 ## Features
 
 - Modbus RTU over a serial port (baud rate, data bits, parity and stop bits are configurable; any positive baud rate can be entered) and Modbus TCP
@@ -96,6 +114,7 @@ Gatekeeper on first launch.
 ├── .github/                 GitHub Actions workflows (CI and release)
 ├── .vscode/                 Editor configuration
 ├── build/                   Packaging inputs (icons/, entitlements)
+├── docs/screenshots/        README screenshots
 ├── resources/               Runtime icon copied next to the packaged app
 ├── scripts/                 Simulator (modbus-sim.js) and verification tools
 ├── src/                     Source code (main, preload, modbus, renderer)
