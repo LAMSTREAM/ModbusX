@@ -2,7 +2,7 @@
 "label","rust"
 "kind","rust"
 "version","0.1.0"
-"exe","D:\Projects\modbusx\rust-gpui\target\release\modbusx-rs.exe"
+"exe","target\release\modbusx-rs.exe"
 "machine","Dell Inc. Inspiron 3020"
 "cpu","13th Gen Intel(R) Core(TM) i7-13700"
 "logical_cores","24"

@@ -114,8 +114,11 @@ public static class BenchWin {
 
 # ---------------------------------------------------------------- helpers
 
+# Paths in the CSVs: relative to the repo when inside it, %USERPROFILE% otherwise.
+$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path.TrimEnd('\') + '\'
 function Hide-Home([string]$s) {
     if (-not $s) { return $s }
+    if ($s.StartsWith($RepoRoot, [StringComparison]::OrdinalIgnoreCase)) { return $s.Substring($RepoRoot.Length) }
     $s.Replace($env:USERPROFILE, '%USERPROFILE%')
 }
 
@@ -197,8 +200,12 @@ function Start-App([switch]$DevTools) {
     Assert-NotRunning
     if ($Kind -eq 'rust') {
         Assert-RustConfigTcp
-        $env:MODBUSX_CONFIG = $RustConfig
-        return Start-Process -FilePath $Exe -PassThru
+        # Set only for the child: restore whatever the calling shell had.
+        $old = $env:MODBUSX_CONFIG
+        try {
+            $env:MODBUSX_CONFIG = $RustConfig
+            return Start-Process -FilePath $Exe -PassThru
+        } finally { $env:MODBUSX_CONFIG = $old }
     }
     $a = @("--user-data-dir=`"$ElectronProfile`"")
     if ($DevTools) { $a += "--remote-debugging-port=$DevToolsPort" }
@@ -492,10 +499,11 @@ if ('load' -in $Metrics) {
                 Start-Sleep -Seconds 10
                 $prev = Get-TreeSample $p.Id; $sw = [Diagnostics.Stopwatch]::StartNew(); $last = 0.0
                 for ($i = 1; $i -le 60; $i++) {
-                    Start-Sleep -Milliseconds (1000 * $i - $sw.ElapsedMilliseconds)
+                    Start-Sleep -Milliseconds ([Math]::Max(0, 1000 * $i - $sw.ElapsedMilliseconds))
                     $cur = Get-TreeSample $p.Id; $now = $sw.Elapsed.TotalSeconds
                     $d = 0.0
-                    foreach ($k in $cur.Cpu.Keys) { $d += $cur.Cpu[$k] - ($prev.Cpu[$k] ?? 0.0) }
+                    # A pid new in this interval is skipped: its whole lifetime would be counted.
+                    foreach ($k in $cur.Cpu.Keys) { if ($prev.Cpu.ContainsKey($k)) { $d += $cur.Cpu[$k] - $prev.Cpu[$k] } }
                     $pct = 100.0 * $d / ($now - $last) / $cores
                     $rows.Add([pscustomobject]@{ run = $run; sample = $i; t_s = [Math]::Round($now, 3); cpu_pct = [Math]::Round($pct, 3)
                             ws_bytes = $cur.Ws; private_bytes = $cur.Priv; procs = $cur.Procs; foreground = (Test-Foreground $p.Id)

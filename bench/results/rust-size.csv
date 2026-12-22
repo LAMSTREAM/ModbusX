@@ -1,3 +1,3 @@
 "item","name","bytes","note"
 "installer","modbusx-rs_0.1.0_x64-setup.exe","7674673","local cargo packager -f nsis build at 103f3cb, not installed"
-"install_dir","D:\Projects\modbusx\rust-gpui\target\release\modbusx-rs.exe","26792448",""
+"install_dir","target\release\modbusx-rs.exe","26792448",""
