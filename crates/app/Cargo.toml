@@ -22,6 +22,10 @@ serde_json = "1"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_Foundation"] }
 
+[build-dependencies]
+# Compiles the Windows icon/version resource; a no-op for other targets.
+embed-resource = "3"
+
 [features]
 # Screenshot and input-injection driver for debug builds (gpui-kit `driver`).
 driver = ["gpui-kit/driver"]
@@ -47,6 +51,11 @@ icons = [
   "../../assets/icons/512x512@2x.png",
 ]
 binaries = [{ path = "modbusx-rs", main = true }]
+
+# The installer's own icon. Not in `icons`: the macOS icns step would try to
+# decode every listed file as an image.
+[package.metadata.packager.nsis]
+installer-icon = "../../assets/icons/icon.ico"
 
 [package.metadata.packager.deb]
 section = "devel"

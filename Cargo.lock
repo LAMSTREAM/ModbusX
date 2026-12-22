@@ -4468,6 +4468,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "directories",
+ "embed-resource",
  "gpui-kit",
  "modbus-core",
  "serde_json",
