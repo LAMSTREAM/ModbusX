@@ -104,12 +104,8 @@ jobs:
             formats: nsis
             platform: windows
             arch: x86_64
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            formats: app,dmg
-            platform: macos
-            arch: arm64
-          # Native Intel runner, as in ci.yml.
+          # No Apple silicon build: hosted macOS arm64 runners repeatedly failed
+          # to start. The Intel dmg runs on Apple silicon under Rosetta 2.
           - os: macos-15-intel
             target: x86_64-apple-darwin
             formats: app,dmg

@@ -136,12 +136,11 @@ Pre-releases are published on the GitHub Releases page under tags named `rs-v<ve
 Pre-release and never Latest; the Electron app's `v*` releases stay the current release.
 Each asset name carries platform and architecture:
 
-| Platform                  | Asset                                          |
-| ------------------------- | ---------------------------------------------- |
-| Windows x64               | `ModbusXRS_<version>_windows_x86_64-setup.exe` |
-| macOS Apple silicon       | `ModbusXRS_<version>_macos_arm64.dmg`          |
-| macOS Intel               | `ModbusXRS_<version>_macos_x86_64.dmg`         |
-| Linux x64 (Debian/Ubuntu) | `ModbusXRS_<version>_linux_x86_64.deb`         |
+| Platform                                   | Asset                                          |
+| ------------------------------------------ | ---------------------------------------------- |
+| Windows x64                                | `ModbusXRS_<version>_windows_x86_64-setup.exe` |
+| macOS (Intel; Apple silicon via Rosetta 2) | `ModbusXRS_<version>_macos_x86_64.dmg`         |
+| Linux x64 (Debian/Ubuntu)                  | `ModbusXRS_<version>_linux_x86_64.deb`         |
 
 The packages are **unsigned**, so each OS warns on first launch:
 
