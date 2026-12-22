@@ -199,7 +199,9 @@ impl Store {
     }
 
     /// One timer while auto-read runs, restarted when the interval changes
-    /// (`setInterval` in `dbg.tsx:419`).
+    /// (`setInterval` in `dbg.tsx:419`). Ticks are fixed-rate, measured from
+    /// when the timer started: a timer that wakes late does not push every
+    /// later tick back (sleeping `ms` after each wake-up ran about 8% slow).
     fn sync_auto_read(&mut self, cx: &mut Context<Self>) {
         let want = self
             .dbg
@@ -209,10 +211,13 @@ impl Store {
             return;
         }
         self.auto_read = want.map(|ms| {
+            let period = Duration::from_millis(ms);
             let task = cx.spawn(async move |this, cx| {
+                let start = Instant::now();
                 loop {
+                    let due = next_tick(start.elapsed(), period);
                     cx.background_executor()
-                        .timer(Duration::from_millis(ms))
+                        .timer(due.saturating_sub(start.elapsed()))
                         .await;
                     let alive = this.update(cx, |store, cx| {
                         if let Some(effect) = store.dbg.auto_read_tick() {
@@ -335,8 +340,28 @@ async fn floor(started: Option<Instant>, cx: &mut gpui_kit::AsyncApp) {
     }
 }
 
+/// The first fixed-rate tick strictly after `elapsed`, as an offset from the
+/// timer's start. Ticks that were missed are skipped, like `setInterval`.
+fn next_tick(elapsed: Duration, period: Duration) -> Duration {
+    let period_ns = period.as_nanos().max(1);
+    let n = elapsed.as_nanos() / period_ns + 1;
+    Duration::from_nanos(u64::try_from(n * period_ns).unwrap_or(u64::MAX))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn auto_read_ticks_are_fixed_rate() {
+        use super::next_tick;
+        let ms = Duration::from_millis;
+        assert_eq!(next_tick(ms(0), ms(100)), ms(100));
+        // A tick that woke 8 ms late does not delay the next one.
+        assert_eq!(next_tick(ms(108), ms(100)), ms(200));
+        assert_eq!(next_tick(ms(200), ms(100)), ms(300));
+        // A long stall skips the missed ticks instead of firing them in a burst.
+        assert_eq!(next_tick(ms(1050), ms(100)), ms(1100));
+    }
+
     use super::*;
 
     fn dir(name: &str) -> PathBuf {
