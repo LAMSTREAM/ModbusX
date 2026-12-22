@@ -13,8 +13,9 @@ use gpui_kit::component::searchable_list::SearchableVec;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::{ActiveTheme as _, IconName, IndexPath, Sizable as _, h_flex, v_flex};
 use gpui_kit::{
-    AppContext as _, Context, DismissEvent, Entity, EventEmitter, Focusable as _, FontWeight,
-    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, div, px,
+    App, AppContext as _, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
+    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _,
+    Subscription, Window, div, px,
 };
 
 use crate::model::config::{MIN_AUTO_READ_INTERVAL, Theme};
@@ -66,6 +67,8 @@ type ThemeList = SearchableVec<&'static str>;
 
 pub struct SettingsPanel {
     store: Entity<Store>,
+    /// Holds focus anywhere in the panel, so leaving it can be noticed.
+    focus_handle: FocusHandle,
     theme: Entity<SelectState<ThemeList>>,
     interval: Entity<InputState>,
     base: Entity<InputState>,
@@ -73,6 +76,12 @@ pub struct SettingsPanel {
 }
 
 impl EventEmitter<DismissEvent> for SettingsPanel {}
+
+impl Focusable for SettingsPanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
 
 impl SettingsPanel {
     pub fn new(
@@ -144,6 +153,7 @@ impl SettingsPanel {
 
         SettingsPanel {
             store,
+            focus_handle: cx.focus_handle(),
             theme,
             interval,
             base,
@@ -191,6 +201,7 @@ impl Render for SettingsPanel {
         let help = move |text: String| div().text_size(px(11.)).text_color(muted).child(text);
 
         v_flex()
+            .track_focus(&self.focus_handle)
             .w(px(384.))
             .child(
                 h_flex()
