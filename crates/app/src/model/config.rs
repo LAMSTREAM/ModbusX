@@ -596,7 +596,9 @@ mod tests {
     fn default_path_is_in_the_project_config_dir() {
         if let Some(path) = Config::default_path() {
             assert!(path.ends_with("config.json"));
-            assert!(path.to_string_lossy().contains("ModbusX-rs"), "{path:?}");
+            // Linux lowercases the project name (~/.config/modbusx-rs).
+            let text = path.to_string_lossy().to_lowercase();
+            assert!(text.contains("modbusx-rs"), "{path:?}");
         }
     }
 }
