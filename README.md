@@ -6,9 +6,11 @@ Modbus RTU/TCP debugger, in Rust with [GPUI](https://www.gpui.rs/) (through `gpu
 ## Status
 
 Experiment, on the orphan branch `rust-gpui`. The shipped app is still the Electron build on
-`main`; this branch shares no history with it. The current tree is a skeleton: a frameless
-window, the crate layout, a CRC16 unit test and CI. The Modbus core, the debugger model and the
-UI arrive in later phases.
+`main`; this branch shares no history with it. The app is a feature-parity prototype: the
+Modbus RTU/TCP core, the debugger model and the GPUI interface follow the Electron 2.3.0
+behaviour and layout. [docs/parity.md](docs/parity.md) lists every feature check and the
+accepted differences; [bench/README.md](bench/README.md) compares size, memory, start-up and
+CPU with the Electron build.
 
 The two apps install side by side: this one uses its own identifier
 (`com.LAMSTREAM.ModbusX.rs`), product name (`ModbusX-rs`) and settings directory.
