@@ -7,11 +7,11 @@ All memory and CPU figures cover the whole process tree (CIM
 `Win32_Process.ParentProcessId`): 1 process for ModbusX-rs, 4 for Electron.
 
 ```powershell
-# Rust: a release build, plus a local NSIS installer for the size row
-cargo build --release -p modbusx-rs
-cargo packager --release -p modbusx-rs -f nsis --out-dir <dir>
-./bench/measure.ps1 -Exe target/release/modbusx-rs.exe -Label rust -Version 0.1.0 `
-    -Installer <dir>/modbusx-rs_0.1.0_x64-setup.exe -SimScript <electron checkout>/scripts/modbus-sim.js
+# Rust: installed from the rs-v0.1.0 release asset
+gh release download rs-v0.1.0 --pattern "*windows*" --dir <dir>
+./bench/measure.ps1 -Exe "$env:LOCALAPPDATA\ModbusX-rs\modbusx-rs.exe" -Label rust -Version 0.1.0 `
+    -Installer <dir>/ModbusX-rs_0.1.0_windows_x86_64-setup.exe -InstallDir "$env:LOCALAPPDATA\ModbusX-rs" `
+    -SimScript <electron checkout>/scripts/modbus-sim.js
 
 # Electron: the installed 2.3.0
 ./bench/measure.ps1 -Exe "$env:LOCALAPPDATA\Programs\ModbusX\ModbusX.exe" -Label electron -Version 2.3.0 `
@@ -25,29 +25,30 @@ The script starts the simulator (`node modbus-sim.js 5502 200`) when nothing
 listens on 127.0.0.1:5502 and stops it afterwards. It refuses to run while the
 app is already open.
 
-## Results (2026-12-21, medians of 3 runs; cold start median of 5)
+## Results (2026-12-22, both apps installed; medians of 3 runs, cold start median of 5)
 
 | Metric | ModbusX-rs 0.1.0 | ModbusX 2.3.0 (Electron) | Rust / Electron |
 |---|---:|---:|---:|
-| Installer | 7.3 MiB (7,674,673 B) | 116.3 MiB (121,980,935 B) | 6% |
-| Install size | 25.6 MiB (exe only, see caveats) | 360.0 MiB | 7% |
-| Idle working set | 100.4 MiB | 366.4 MiB | 27% |
-| Idle private bytes | 82.0 MiB | 176.9 MiB | 46% |
-| Cold start (warm cache) | 219 ms | 326 ms | 67% |
+| Installer | 7.3 MiB (7,670,471 B) | 116.3 MiB (121,980,935 B) | 6% |
+| Install size | 26.2 MiB | 360.0 MiB | 7% |
+| Idle working set | 102.8 MiB | 369.3 MiB | 28% |
+| Idle private bytes | 82.5 MiB | 180.2 MiB | 46% |
+| Cold start (warm cache) | 251 ms | 342 ms | 74% |
 | Cold start, first after reboot | not measured | not measured | |
-| Load CPU, mean / p95 (*) | 0.31% / 0.52% | 0.39% / 1.21% | |
-| Load working set, mean / p95 (*) | 89.1 / 89.2 MiB | 431.3 / 450.4 MiB | 21% |
-| Load private bytes, mean / p95 (*) | 79.2 / 79.3 MiB | 235.2 / 255.9 MiB | 34% |
+| Load CPU, mean / p95 | 0.35% / 0.57% | 0.58% / 1.23% | 60% / 46% |
+| Load working set, mean / p95 | 100.5 / 100.6 MiB | 432.9 / 449.4 MiB | 23% |
+| Load private bytes, mean / p95 | 79.5 / 79.6 MiB | 236.9 / 254.3 MiB | 34% |
 
 CPU% is the share of all 24 logical cores (multiply by 24 for "% of one
-core"): 0.31% is about 7% of one core.
+core"): 0.35% is about 8% of one core, 0.58% about 14%.
 
-(*) **The load rows were measured with the Windows session locked** (see
-caveats). The apps were connected and auto-reading at 50 ms throughout, but
-their windows could not be in the foreground, so rendering may have been
-throttled by the OS or the frameworks. Treat the load CPU figures as a lower
-bound, not as the E2 foreground result; re-run `-Metrics load` on an unlocked
-desktop to get it.
+Every load run had the app's window in the foreground for all 60 samples
+(`foreground` column in the load CSVs), with a 1280×800 client area.
+
+An earlier run on 2026-12-21 (Rust from `target/release`, session locked, so
+no window in the foreground) gave lower load CPU for both apps (0.31% and
+0.39%), consistent with throttled rendering; it is superseded by these
+figures.
 
 ## Environment
 
@@ -58,7 +59,7 @@ desktop to get it.
 | OS | Windows 11 Pro 10.0.26300 |
 | Power plan | Balanced |
 | Display scaling | 100% (96 DPI) |
-| ModbusX-rs | 0.1.0, `cargo build --release` of `rust-gpui` at 103f3cb, run from `target/release` |
+| ModbusX-rs | 0.1.0, installed per-user from the `rs-v0.1.0` release NSIS installer |
 | ModbusX (Electron) | 2.3.0, installed per-user by its NSIS installer |
 | Simulator | `scripts/modbus-sim.js` from the Electron checkout, 127.0.0.1:5502, 200 holding registers |
 
@@ -66,8 +67,8 @@ desktop to get it.
 
 | Metric | How |
 |---|---|
-| Installer | Rust: `cargo packager -f nsis` built locally from 103f3cb (not installed). Electron: size of `ModbusX-2.3.0-setup.exe` from the GitHub release asset list (`gh release view v2.3.0`). |
-| Install size | Electron: `%LOCALAPPDATA%\Programs\ModbusX`. Rust: the release exe alone. |
+| Installer | Rust: the `rs-v0.1.0` release asset, downloaded and measured. Electron: size of `ModbusX-2.3.0-setup.exe` from the GitHub release asset list (`gh release view v2.3.0`). |
+| Install size | Rust: `%LOCALAPPDATA%\ModbusX-rs`. Electron: `%LOCALAPPDATA%\Programs\ModbusX`. |
 | Idle memory | Start, wait 30 s, sample tree WorkingSet64 and PrivateMemorySize64 once a second ×10; run value = median of 10; reported = median of 3 runs. |
 | Cold start | `Start-Process` until `MainWindowHandle ≠ 0` and a non-empty title, polled every 5 ms; one discarded warm-up launch, then 5 runs. |
 | Load | Simulator TCP 127.0.0.1:5502, unit 1, FC3, address 0, count 125, auto-read 50 ms, log collapsed (checked), client area 1280×800 (checked). Settle 10 s, then 60 samples at 1 s. CPU% = Δ tree TotalProcessorTime ÷ wall ÷ logical cores. Mean and nearest-rank p95 per run; reported = median of 3 runs. After sampling the script checks that Auto still reads "Stop" and the TCP connection is still established. |
@@ -91,18 +92,11 @@ How each app is driven without touching the user's settings or a serial port:
 
 ## Caveats
 
-- **Session locked.** The foreground window was LockApp for every run
-  (`foreground_app` in the env CSVs, `foreground` column in the load CSVs:
-  0/60 in every run). The load scenario's "window in the foreground" was
-  not met; idle memory and cold start are less affected but were also taken
-  on a locked desktop.
 - **No reboot**: the first-start-after-reboot column is not measured. Cold
   start figures are warm-cache starts.
-- **Rust was not installed**: the build is the release exe from
-  `target/release`; its install size is the exe alone. A cargo-packager NSIS
-  install would add only its uninstaller. The NSIS installer was built
-  locally, not the `rs-v0.1.0` release asset, which does not exist yet.
 - The Electron installer size comes from the release metadata, not from a
   file measured on this machine.
+- The machine was otherwise in normal use (a terminal and editors open); the
+  user was asked not to touch the mouse or keyboard during the runs.
 - 3 runs per metric on one machine; run-to-run spread is in the
   `<label>-summary.csv` per-run rows.
