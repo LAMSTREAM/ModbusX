@@ -4,6 +4,7 @@
 mod app;
 mod model;
 mod platform;
+mod store;
 mod ui;
 
 use gpui_kit::component::TitleBar;

@@ -586,6 +586,15 @@ impl Debugger {
         self.log
             .push(LogKind::Sys, LogLevel::Error, msg.into(), detail, now_ms());
     }
+    /// A SYS line about something outside the model, such as the config file.
+    pub fn log_sys(&mut self, msg: impl Into<String>, detail: Option<String>, error: bool) {
+        if error {
+            self.sys_error(msg, detail);
+        } else {
+            self.log
+                .push(LogKind::Sys, LogLevel::Info, msg.into(), detail, now_ms());
+        }
+    }
     pub fn clear_log(&mut self) {
         self.log.clear();
     }

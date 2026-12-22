@@ -251,15 +251,31 @@ impl Config {
     /// `loadConfig` (`modbus-config.ts:115`): defaults for a missing or
     /// unreadable file, per-field fallback otherwise.
     pub fn load(path: &Path) -> Config {
-        match std::fs::read_to_string(path) {
-            Ok(text) => Config::from_json(&text),
-            Err(_) => Config::default(),
+        Config::load_checked(path).0
+    }
+
+    /// Like [`Config::load`], and says whether the file was there and
+    /// readable, so a caller can keep a corrupt file instead of saving over it.
+    pub fn load_checked(path: &Path) -> (Config, Loaded) {
+        match std::fs::read(path) {
+            Ok(bytes) => match std::str::from_utf8(&bytes) {
+                Ok(text) if is_json_object(text) => (Config::from_json(text), Loaded::Ok),
+                Ok(_) => (
+                    Config::default(),
+                    Loaded::Corrupt("not a JSON object".into()),
+                ),
+                Err(e) => (Config::default(), Loaded::Corrupt(e.to_string())),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                (Config::default(), Loaded::Missing)
+            }
+            Err(e) => (Config::default(), Loaded::Unreadable(e.to_string())),
         }
     }
 
     pub fn from_json(text: &str) -> Config {
         let config = Config::default();
-        let Ok(Value::Object(p)) = serde_json::from_str::<Value>(text) else {
+        let Ok(Value::Object(p)) = serde_json::from_str::<Value>(strip_bom(text)) else {
             return config;
         };
         let get = |k: &str| p.get(k);
@@ -324,18 +340,129 @@ impl Config {
         serde_json::to_string_pretty(&value).expect("a JSON value serialises")
     }
 
-    /// Writes `path`, creating its directory.
+    /// Writes `path` atomically, creating its directory: the JSON goes to
+    /// `<path>.tmp`, which then replaces `path`.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::write(path, self.to_json())
+        let tmp = sibling(path, ".tmp");
+        let result =
+            std::fs::write(&tmp, self.to_json()).and_then(|()| std::fs::rename(&tmp, path));
+        if result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        result
     }
+}
+
+/// What [`Config::load_checked`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Loaded {
+    Ok,
+    /// No file yet: the defaults may be saved.
+    Missing,
+    /// The file was read, but it is not UTF-8 or not a JSON object.
+    Corrupt(String),
+    /// The path could not be read: locked, a directory, no permission.
+    Unreadable(String),
+}
+
+/// `path` with `suffix` added to its file name.
+pub fn sibling(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(suffix);
+    path.with_file_name(name)
+}
+
+/// Moves a corrupt config aside to `<path>.bad-<stamp>` so nothing saves over
+/// it. Returns the new path.
+pub fn quarantine(path: &Path, stamp: &str) -> std::io::Result<PathBuf> {
+    let bad = sibling(path, &format!(".bad-{stamp}"));
+    std::fs::rename(path, &bad)?;
+    Ok(bad)
+}
+
+/// Editors on Windows may start UTF-8 files with a byte-order mark.
+fn strip_bom(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
+fn is_json_object(text: &str) -> bool {
+    matches!(
+        serde_json::from_str::<Value>(strip_bom(text)),
+        Ok(Value::Object(_))
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bom_file_loads() {
+        let path = temp_path("bom");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        bytes.extend_from_slice(br#"{"address":"42","theme":"dark"}"#);
+        std::fs::write(&path, bytes).unwrap();
+        let (config, loaded) = Config::load_checked(&path);
+        assert_eq!(loaded, Loaded::Ok);
+        assert_eq!(config.address, "42");
+        assert_eq!(config.theme, Theme::Dark);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn corrupt_file_is_reported_and_kept_aside() {
+        let path = temp_path("corrupt");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"address":"4"#).unwrap();
+        let (config, loaded) = Config::load_checked(&path);
+        assert!(matches!(loaded, Loaded::Corrupt(_)));
+        assert_eq!(config, Config::default());
+        let bad = quarantine(&path, "20261221-120000").unwrap();
+        assert!(!path.exists());
+        assert_eq!(std::fs::read_to_string(&bad).unwrap(), r#"{"address":"4"#);
+        // Saving now creates a fresh file and leaves the bad one alone.
+        Config::default().save(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&bad).unwrap(), r#"{"address":"4"#);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_file(&bad).unwrap();
+    }
+
+    #[test]
+    fn missing_and_non_object_files() {
+        let path = temp_path("kinds");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(Config::load_checked(&path).1, Loaded::Missing);
+        std::fs::write(&path, "[1,2]").unwrap();
+        assert!(matches!(Config::load_checked(&path).1, Loaded::Corrupt(_)));
+        std::fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
+        assert!(matches!(Config::load_checked(&path).1, Loaded::Corrupt(_)));
+        std::fs::remove_file(&path).unwrap();
+        // A directory where the file should be cannot be read.
+        std::fs::create_dir_all(&path).unwrap();
+        let got = Config::load_checked(&path).1;
+        assert!(matches!(got, Loaded::Unreadable(_)), "{got:?}");
+        std::fs::remove_dir(&path).unwrap();
+    }
+
+    #[test]
+    fn atomic_save_leaves_no_tmp() {
+        let path = temp_path("atomic");
+        let mut config = Config {
+            address: "7".into(),
+            ..Config::default()
+        };
+        config.save(&path).unwrap();
+        config.address = "8".into();
+        config.save(&path).unwrap();
+        assert!(!sibling(&path, ".tmp").exists());
+        assert_eq!(Config::load(&path).address, "8");
+        std::fs::remove_file(&path).unwrap();
+    }
 
     fn temp_path(name: &str) -> PathBuf {
         std::env::temp_dir()
