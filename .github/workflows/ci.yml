@@ -64,16 +64,8 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             formats: nsis
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            formats: app,dmg
-            arch: arm64
-          # Native Intel runner: macos-latest (arm64) repeatedly failed to
-          # acquire a runner for the x86_64 cross-build.
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-            formats: app,dmg
-            arch: x86_64
+          # No macOS legs: hosted macOS runners are often unavailable, so CI
+          # skips them. release.yml still builds both macOS targets.
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             # AppImage deferred: cargo-packager 0.11.8 writes AppRun as 0744 and the
@@ -132,17 +124,6 @@ jobs:
             exit 1
           }
           Get-ChildItem "dist/$env:T" -Filter '*-setup.exe' -ErrorAction Stop | ForEach-Object { $_.FullName }
-
-      - name: Check architecture (macOS)
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          set -euo pipefail
-          bin=$(ls -d dist/"$T"/*.app)/Contents/MacOS/modbusxrs
-          archs=$(lipo -archs "$bin")
-          echo "$bin: $archs"
-          test "$archs" = "${{ matrix.arch }}"
-          ls dist/"$T"/*.dmg
 
       - name: Check architecture and maintainer (Linux)
         if: runner.os == 'Linux'
