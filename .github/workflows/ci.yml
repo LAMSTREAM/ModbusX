@@ -68,7 +68,9 @@ jobs:
             target: aarch64-apple-darwin
             formats: app,dmg
             arch: arm64
-          - os: macos-latest
+          # Native Intel runner: macos-latest (arm64) repeatedly failed to
+          # acquire a runner for the x86_64 cross-build.
+          - os: macos-15-intel
             target: x86_64-apple-darwin
             formats: app,dmg
             arch: x86_64

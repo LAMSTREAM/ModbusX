@@ -109,7 +109,8 @@ jobs:
             formats: app,dmg
             platform: macos
             arch: arm64
-          - os: macos-latest
+          # Native Intel runner, as in ci.yml.
+          - os: macos-15-intel
             target: x86_64-apple-darwin
             formats: app,dmg
             platform: macos
