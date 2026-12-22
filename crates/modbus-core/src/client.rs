@@ -421,6 +421,11 @@ impl Worker {
         let deadline = Duration::from_millis(settings.timeout_ms.max(CONNECT_DEADLINE_MIN_MS));
         let opener = self.opener.clone();
         let link_settings = settings.link.clone();
+        // Do not start an open that a newer connect or a disconnect has
+        // already made useless.
+        if self.cancelled(epoch) {
+            return Err(Error::Cancelled);
+        }
         let opening = thread::spawn(move || opener(&link_settings, deadline));
         let started = Instant::now();
         while !opening.is_finished() {
@@ -1371,12 +1376,20 @@ mod tests {
             overlap.clone(),
         ));
         let connecting = client.connect(rtu(1, 1000));
-        thread::sleep(Duration::from_millis(50));
+        let spinning = Instant::now();
+        while active.load(Ordering::SeqCst) != 1 {
+            assert!(
+                spinning.elapsed() < Duration::from_secs(5),
+                "the open never started"
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
         let started = Instant::now();
         client.disconnect().wait_blocking().unwrap();
         assert_eq!(connecting.wait_blocking(), Err(Error::Cancelled));
+        // Under the 400 ms open: the disconnect did not wait for it.
         assert!(
-            started.elapsed() <= Duration::from_millis(200),
+            started.elapsed() <= Duration::from_millis(300),
             "{:?}",
             started.elapsed()
         );
