@@ -1,6 +1,6 @@
 # Parity checklist (E1)
 
-This file compares ModbusX-rs (this branch, at `103f3cb`) with the Electron ModbusX 2.3.0
+This file compares ModbusX-rs (this branch; most rows run at `103f3cb`, and C2 and U9 again at `0939b5e`, which includes the popover fix `2df3c97`) with the Electron ModbusX 2.3.0
 (`main@7939a1a`). Each row is one behaviour, and the result comes from running the Rust app.
 
 - **F-xx**: one row per Features section of the `main@7939a1a` README.
@@ -12,8 +12,11 @@ The B1–B4 and E2 rows (release pipeline, benchmarks) are covered elsewhere.
 
 ## How the runs were made
 
-- **Rust app**: built with `cargo build -p modbusx-rs --features driver` (debug) and driven by
+- **Rust app**: built with `cargo build -p modbusx-rs --features driver` and driven by
   gpui-kit 1.1.0's driver (`GPUI_KIT_DRIVER=stdin`, window 1280×800 unless stated).
+  - All parity runs used this **debug + driver** build. Timing figures (C2, the 200 ms floor in
+    D-09, poll spacing in F-02) were not re-checked on a release build; E2 measures the release
+    builds.
   - Every run used a scratch config through `MODBUSX_CONFIG`, and each script checked the
     Mode value before pressing Connect.
   - Driver runs are named `s1`…`s19` and `c5*`. Their screenshots stay outside the repo, except
@@ -24,7 +27,9 @@ The B1–B4 and E2 rows (release pipeline, benchmarks) are covered elsewhere.
 - **COM5**: the real device (115200 8N1, slave 1). Only these requests were sent to it:
   - reads;
   - writes to the unmapped address 0x9000 (36864): one FC 0x06, one FC 0x10 and one custom
-    FC 0x6A.
+    FC 0x6A, from the Rust app;
+  - from a separate pyserial probe (Finding 1): FC 0x03, FC 0x06 and FC 0x10 to 0x9000, and
+    FC 0x06 to the unmapped 0x7FFF (value 0 each time).
 
   Nothing was broadcast on COM5, and no mapped address was written.
 - **test**: a unit or integration test in this repo. `cargo test --workspace` passes:
@@ -42,7 +47,7 @@ already accepted in a phase review; see [Accepted deviations](#accepted-deviatio
 |---|---|---|---|---|---|
 | F-01 Connections | sim, COM5, manual | RTU: set baud 250000, 31250, then `0` and `abc`; open the Framing popover. TCP: connect to sim. Kill the sim while connected with Auto on. | Any positive baud accepted. 8N1 popover. A dropped link shows "Connection lost" with the reason, and auto-read stops (`ModbusDebugger.tsx:549-551`). | pass | `s8`/`s9`: 250000 and 31250 applied; `0` and `abc` left 31250 in place; popover has Data bits 8/7, Parity None/Even/Odd, Stop bits 1/2. `s6`: status "Connection lost", log `Connection lost: An existing connection was forcibly closed by the remote host. (os error 10054)`, Auto button disabled ([connection-lost.png](parity/connection-lost.png)). |
 | F-02 Reading | sim | FC3 addr 0 count 10, Exec; switch through the 7 formats; Auto at 1000 ms and at 50 ms. | FC 1–4, once or auto (default 1000, min 50 ms). 7 formats; unread cells `--`; header "Read 0x03 @ HH:MM:SS.mmm". | pass | `s1`: values 16706, 17809, … (the sim's test pattern), header `Read 0x03 @ 22:16:42.036`. `s4`: BIN/HEX/FLOAT/ASCII screenshots. `s5`: "Auto-read every 50 ms", polls about 60 ms apart in the log. |
-| F-03 Writing | sim | Read FC3, switch to 0x10. Edit cells 1, 2 and 5, then Exec. | Only edited cells are written, one request per contiguous run. The status counts pending edits. A standard write is read back once. | pass | `s3`: sim log `FC16 addr=0x1 qty=2`, `FC16 addr=0x5 qty=1`, then `FC3 addr=0x0 qty=10`. Log `Write OK to 1–2, 5`. Status "1 edited cell pending" before Exec (`c5dry`). [write-runs-readback.png](parity/write-runs-readback.png) |
+| F-03 Writing | sim | Read FC3, switch to 0x10. Edit cells 1, 2 and 5, then Exec. | Only edited cells are written, one request per contiguous run. The status counts pending edits. A standard write is read back once. | pass | `s3`: sim log `FC16 addr=0x1 qty=2`, `FC16 addr=0x5 qty=1`, then `FC3 addr=0x0 qty=10`. Log `Write OK to 1–2, 5`. In this run the status line kept showing the earlier `Write failed: No edited cells to write` while the edits were pending: an operation error takes precedence over the pending count, as in Electron (`CommandBar.tsx:140-168`). The pending count itself was seen in a different run, `c5dry` (offline, FC 0x06, one edited cell): `1 edited cell pending`. [write-runs-readback.png](parity/write-runs-readback.png) |
 | F-04 Custom function codes | sim, COM5 | Custom 0x6A Read on sim; custom 0x6A Write to 0x9000 on COM5. | Explicit Read/Write beside the field. Exception replies decoded in the status line and log. | pass | `s10`: status `Read failed: Modbus exception 1 (Illegal function) for function code 0x6A`, red log row. `c5`: `RX EA 02 EE A1`, `Modbus exception 2 (Illegal data address) for function code 0x6A`. |
 | F-05 RTU broadcast | manual (offline), test | RTU, slave 0, FC 0x10 (not connected). Broadcast sending: `broadcast_is_sent_without_waiting_for_a_reply`, `m5_*`. | Exec reads "Exec · Broadcast", is disabled until "Confirm broadcast" is ticked, and the status explains the broadcast. | pass | `s8-08`: `Exec · Broadcast` disabled, unchecked `Confirm broadcast` checkbox, status "Broadcast write: slave ID 0 reaches every device on the RTU bus and none replies". Wire behaviour is covered by tests only, since broadcasting on COM5 is not allowed. |
 | F-06 Traffic log | sim, test | Expand the log, toggle SYS/TX/RX, raise an exception, Clear. The 1000-row cap is checked by a unit test. | Millisecond timestamps, error rows in red, SYS/TX/RX filters, copy, clear, newest 1000 rows (`modbus-config.ts:5`). | pass | `s1`/`s10`: `HH:MM:SS.mmm` stamps; error rows red; TX+RX off leaves only SYS rows; Clear empties the list. Tests `m12_log_keeps_the_newest_1000_rows`, `splice_plan_follows_a_capped_log`, `copy_is_tab_separated_with_the_detail_only_when_present`. Log copy to the OS clipboard: not verified (see Not tested). |
@@ -87,7 +92,7 @@ already accepted in a phase review; see [Accepted deviations](#accepted-deviatio
 | Item | Method | Steps | Electron reference result | Rust result | Evidence |
 |---|---|---|---|---|---|
 | C1 Serial parameters and port list | COM5, test | Baud entry as F-01; scan ports; `cargo run -p modbus-core --example probe -- COM99 115200` (lists ports, then fails to open COM99, so nothing is sent). | Any positive baud; COM5 listed with its manufacturer. | pass | `port COM5 manufacturer Some("FTDI")`. The UI list shows the path only, as Electron does (`SettingsBar.tsx:167`). Test `serial_parameter_mapping`. |
-| C2 Lost-link detection | sim, test | Kill the sim with Auto on. COM5 unplug while idle needs a person. | TCP: Lost with reason. Active Disconnect gives no Lost. | pass | `s6`: last poll RX at 24.415, `Connection lost` at 24.688 (the kill itself was not timestamped). Tests `idle_probe_reports_lost_but_disconnect_does_not`, `tcp_read_write_exception_stale_reply_and_peer_close`. COM5 unplug: outcome (a) from Phase 0 (plan 11d); not repeated. |
+| C2 Lost-link detection | sim, test | Connect to the sim with Auto **off**, wait 2.5 s idle, then kill the sim from PowerShell (`Stop-Process`), with the time noted before and after the kill. Read the time of the `Connection lost` log row. Done 3 times (`c2-1..3`). COM5 unplug while idle needs a person. | TCP: Lost with reason within 250 ms while idle (plan section 6). Active Disconnect gives no Lost. | pass | Kill done → `Connection lost` row: **225, 88, 184 ms** (kill done at 16.454 / 25.377 / 32.643, row at 16.679 / 25.465 / 32.827). Measured from the start of `Stop-Process` instead: 263, 171, 220 ms; `Stop-Process` itself took 36–83 ms. The socket closes somewhere inside that window, so every run is within 250 ms of the kill. Reason each time: `An existing connection was forcibly closed by the remote host. (os error 10054)`. With Auto on (`s6`), the last poll RX was at 24.415 and `Connection lost` at 24.688. Tests `idle_probe_reports_lost_but_disconnect_does_not`, `tcp_read_write_exception_stale_reply_and_peer_close`. COM5 unplug: outcome (a) from Phase 0 (plan 11d); not repeated. |
 | C3 Reconnect | COM5, test | Disconnect/Connect 3 times. | No stale handle, no "Access denied". | pass | `c5-6`: three `Disconnected` / `Connected (Timeout: 1000ms)` pairs, no error. Tests `open_past_its_deadline_is_reaped_when_it_finishes`, `disconnect_while_connecting_stops_waiting_and_the_next_open_joins`. |
 | C4 Limit tables; 125-register read | sim, test | FC3 count 125 limit (N-09). | 125 accepted, 126 refused. | pass | `s8-10/11`. Tests `read_validation_table`, `write_validation_table`. |
 | C5 Framing; 0x6A on COM5 | COM5, test | Custom 0x6A Write to 0x9000; FC 0x10 to 0x9000. | Exception 02. | pass | `c5`: `EA 02` (0x6A). `c5w`: `RX 90 02 CD C1`, `Modbus exception 2 (Illegal data address) for function code 0x10`. Tests `request_frames_match_typescript` (RTU and TCP), `late_frame_is_logged_and_cleared_before_tx`, `skips_adapter_echo`. |
@@ -101,7 +106,7 @@ already accepted in a phase review; see [Accepted deviations](#accepted-deviatio
 | U4 Formats; 0xF040 as ASCII | COM5, test | FC3 0xF040 count 8, ASCII. | Model string shown; non-printables as a dot. | pass | `c5-1`: cells `AH B2 02 61 12 6·` (the model string "AHB20261126"), `··` for the zero padding ([com5-f040-ascii.png](parity/com5-f040-ascii.png)). Tests `format_value_table`, `parse_value_table`, `every_format_round_trips`. |
 | U5/U6/U7 | sim, test | — | — | pass | See M-1/M-7, M-2/M-3, M-4. |
 | U8 Log behaviour | sim, test | As F-06; collapse after an error. | The collapsed header shows the latest entry. | pass | `s6-1`: collapsed header `LOGS  Connection Error`. `s13`: `LOGS  Address base changed: …`. |
-| U9 Keyboard, System theme, widths | manual | Tab through the window; open settings and change theme, interval and base by keyboard only; System theme with OS light/dark; 900×670 dark. | No mouse needed; System follows the OS; no overflow. | pass | `s12` Tab order: Settings → Mode → Slave ID → Timeout → IP → Port → Connect → Function → Std/Custom → Address → DEC/HEX → Count → grid/format chips → Logs → Expand → wraps to Settings. `s13` keyboard settings (saved values above). `s17` System theme. Widths: `s13` (900×670 dark) and Phase 4's `final-{900x670,1280x800}-{light,dark}.png`. |
+| U9 Keyboard, System theme, widths | manual | Tab through the window; open settings and change theme, interval and base by keyboard only; System theme with OS light/dark; 900×670 dark. | No mouse needed; System follows the OS; no overflow. | pass | `s12` Tab order: Settings → Mode → Slave ID → Timeout → IP → Port → Connect → Function → Std/Custom → Address → DEC/HEX → Count → grid/format chips → Logs → Expand → wraps to Settings. `s13` keyboard settings (saved values above). Re-run on `0939b5e` (with fix `2df3c97`): `s13` again saves `theme:dark`, `addrBase:1`, `autoReadInterval:500`, and the popover closes when Tab leaves the last field. `s19`: after Tab from "Address base", focus is on the Settings button and `find label:"Close settings"` returns 0 (the popover closed). `s15`/`s16`: Escape still closes it from inside. `s17` System theme. Widths: `s13` (900×670 dark) and Phase 4's `final-{900x670,1280x800}-{light,dark}.png`. |
 | P1 Settings restored | manual | Relaunch with configs saved by the runs. | All saved fields restored; custom direction back to Read. | pass | `s9`, `s13` (saved JSON shown above). Test `every_field_round_trips_through_a_file`. |
 | P2 Missing or bad config | test | — | Defaults, no crash; only bad fields fall back. | pass | Tests `missing_file_gives_defaults`, `non_json_or_non_object_gives_defaults`, `single_bad_field_falls_back_alone`, `legacy_format_names_map_to_current`, `a_corrupt_file_is_moved_aside_and_saving_continues`. |
 
@@ -146,20 +151,32 @@ and Phase 4 handoffs). None of them changes a pass row above.
 
 ## Findings
 
-No Rust bugs were found. Two observations, neither counted as a mismatch:
+One Rust bug was found and has since been fixed (2 below). Neither observation is counted as a mismatch:
 
 1. **FC 0x06 to an unmapped address on COM5 times out instead of returning exception 02.**
    This is the device, not the app. A separate pyserial probe sent `01 06 90 00 00 00 A4 CA`
    and `01 06 7F FF 00 00 A0 2E` and got no reply, while FC 0x03 and FC 0x10 to 0x9000
    answered `83 02` and `90 02`. Electron would see the same timeout. Use FC 0x10 or 0x6A as the
    exception-02 oracle on this device.
-2. **The settings popover stays open when Tab leaves it.** Steps: click Settings, click
-   "Address base", press Tab. Focus moves to the Settings button in the title bar, and the
-   popover stays open; Escape then does nothing until focus goes back into the popover.
-   Escape from inside the popover does close it (`s15`, `s16`, `s19`). A Radix popover
-   (Electron) normally closes when focus leaves it. This was not confirmed in the Electron app,
-   so it is listed here and not counted as a mismatch.
-   Code: `crates/app/src/ui/title_bar.rs:56` (`Popover::new("settings-popover")`).
+2. **Fixed in `2df3c97`: the settings popover stayed open when Tab left it.** At `103f3cb`:
+   click Settings, click "Address base", press Tab. Focus moved to the Settings button in the
+   title bar, the popover stayed open, and Escape did nothing until focus went back into the
+   popover. A Radix popover (Electron) closes when focus leaves it.
+   Popover at `crates/app/src/ui/title_bar.rs:56`. After the fix (re-run on `0939b5e`), the
+   same steps close the popover (`s19`), and Escape from inside still closes it (`s15`, `s16`).
+   Now a pass under U9.
+3. **One reply can be logged as several RX rows.** On COM5 the 0xF040 reply was logged as
+   `RX 01`, then `RX 03 10 41 48 …`, with the same timestamp
+   ([com5-f040-ascii.png](parity/com5-f040-ascii.png)). Both apps log one RX row per read chunk,
+   not per Modbus frame:
+   - Rust: `crates/modbus-core/src/client.rs:685` emits `Event::Frame` for each `link.read`
+     chunk.
+   - Electron: `src/modbus/modbus-client.ts:568-569` pushes each serial `'data'` chunk to
+     `ModbusLogger.pushTxRx` (`src/modbus/modbus-logger.ts:6`), and the renderer adds one row
+     per message (`ModbusDebugger.tsx:369`).
+
+   Same behaviour, so it is not a mismatch. How a reply splits into chunks depends on the
+   adapter and OS timing.
 
 ## Totals
 
