@@ -1,5 +1,9 @@
 # E2 benchmark: ModbusX-rs 0.1.0 vs ModbusX 2.3.0 (Electron)
 
+ModbusX-rs is the name 0.1.0 was released under. Later versions are called ModbusXRS
+(`modbusxrs.exe`, installed to `%LOCALAPPDATA%\ModbusXRS`); the results below are for 0.1.0
+and keep its name and paths. `measure.ps1` recognises either exe name as the Rust build.
+
 `bench/measure.ps1` (PowerShell 7) measures one build per call and writes raw
 CSVs to `bench/results/`: `<label>-env.csv`, `-size.csv`, `-idle.csv`,
 `-cold.csv`, `-load.csv` and `-summary.csv` (per-run values plus the medians).

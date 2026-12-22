@@ -1,4 +1,4 @@
-//! Modbus RTU/TCP client core for ModbusX-rs.
+//! Modbus RTU/TCP client core for ModbusXRS.
 //!
 //! No GUI dependency. One worker thread owns the serial port or socket
 //! ([`Client`]); requests are validated ([`request`]), framed ([`frame_rtu`],

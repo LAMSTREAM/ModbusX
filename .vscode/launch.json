@@ -4,10 +4,10 @@
     {
       // Windows default: the MSVC debugger from the C/C++ extension (ms-vscode.cpptools).
       // Reads the PDB that rustc writes, including the Rust natvis visualizers.
-      "name": "Debug ModbusX-rs (Windows)",
+      "name": "Debug ModbusXRS (Windows)",
       "type": "cppvsdbg",
       "request": "launch",
-      "program": "${workspaceFolder}/target/debug/modbusx-rs.exe",
+      "program": "${workspaceFolder}/target/debug/modbusxrs.exe",
       "args": [],
       "cwd": "${workspaceFolder}",
       "environment": [{ "name": "RUST_BACKTRACE", "value": "1" }],
@@ -16,10 +16,10 @@
     },
     {
       // Debug build with the gpui-kit `driver` feature (in-process screenshots and input).
-      "name": "Debug ModbusX-rs + driver (Windows)",
+      "name": "Debug ModbusXRS + driver (Windows)",
       "type": "cppvsdbg",
       "request": "launch",
-      "program": "${workspaceFolder}/target/debug/modbusx-rs.exe",
+      "program": "${workspaceFolder}/target/debug/modbusxrs.exe",
       "args": [],
       "cwd": "${workspaceFolder}",
       "environment": [
@@ -31,10 +31,10 @@
     },
     {
       // Optimised build (no debug info in release, so breakpoints won't bind); for checking speed.
-      "name": "Run ModbusX-rs release (Windows)",
+      "name": "Run ModbusXRS release (Windows)",
       "type": "cppvsdbg",
       "request": "launch",
-      "program": "${workspaceFolder}/target/release/modbusx-rs.exe",
+      "program": "${workspaceFolder}/target/release/modbusxrs.exe",
       "args": [],
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal",
@@ -42,12 +42,12 @@
     },
     {
       // Cross-platform alternative; needs the CodeLLDB extension (vadimcn.vscode-lldb).
-      "name": "Debug ModbusX-rs (CodeLLDB)",
+      "name": "Debug ModbusXRS (CodeLLDB)",
       "type": "lldb",
       "request": "launch",
       "cargo": {
-        "args": ["build", "-p", "modbusx-rs", "--bin", "modbusx-rs"],
-        "filter": { "name": "modbusx-rs", "kind": "bin" }
+        "args": ["build", "-p", "modbusxrs", "--bin", "modbusxrs"],
+        "filter": { "name": "modbusxrs", "kind": "bin" }
       },
       "args": [],
       "cwd": "${workspaceFolder}",

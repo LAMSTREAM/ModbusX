@@ -1,5 +1,5 @@
 //! Persisted settings: `config.json` in the ProjectDirs config directory
-//! (`com.LAMSTREAM.ModbusX-rs`).
+//! (`com.LAMSTREAM.ModbusXRS`).
 //!
 //! A port of the Electron build's `src/renderer/src/lib/modbus-config.ts`
 //! (`loadConfig`/`loadSettings`) and the theme key of `hooks/useTheme.ts`.
@@ -244,7 +244,7 @@ fn load_settings(raw: Option<&Value>) -> ConnectionSettings {
 impl Config {
     /// `<config dir>/config.json`, or `None` when the OS gives no home directory.
     pub fn default_path() -> Option<PathBuf> {
-        directories::ProjectDirs::from("com", "LAMSTREAM", "ModbusX-rs")
+        directories::ProjectDirs::from("com", "LAMSTREAM", "ModbusXRS")
             .map(|dirs| dirs.config_dir().join("config.json"))
     }
 
@@ -466,7 +466,7 @@ mod tests {
 
     fn temp_path(name: &str) -> PathBuf {
         std::env::temp_dir()
-            .join(format!("modbusx-rs-config-test-{}", std::process::id()))
+            .join(format!("modbusxrs-config-test-{}", std::process::id()))
             .join(name)
             .join("config.json")
     }
@@ -596,9 +596,9 @@ mod tests {
     fn default_path_is_in_the_project_config_dir() {
         if let Some(path) = Config::default_path() {
             assert!(path.ends_with("config.json"));
-            // Linux lowercases the project name (~/.config/modbusx-rs).
+            // Linux lowercases the project name (~/.config/modbusxrs).
             let text = path.to_string_lossy().to_lowercase();
-            assert!(text.contains("modbusx-rs"), "{path:?}");
+            assert!(text.contains("modbusxrs"), "{path:?}");
         }
     }
 }

@@ -5,7 +5,7 @@
       "label": "cargo build (debug)",
       "type": "process",
       "command": "cargo",
-      "args": ["build", "-p", "modbusx-rs"],
+      "args": ["build", "-p", "modbusxrs"],
       "problemMatcher": ["$rustc"],
       "group": { "kind": "build", "isDefault": true },
       "presentation": { "reveal": "silent", "clear": true }
@@ -14,7 +14,7 @@
       "label": "cargo build (debug, driver)",
       "type": "process",
       "command": "cargo",
-      "args": ["build", "-p", "modbusx-rs", "--features", "driver"],
+      "args": ["build", "-p", "modbusxrs", "--features", "driver"],
       "problemMatcher": ["$rustc"],
       "group": "build",
       "presentation": { "reveal": "silent", "clear": true }
@@ -23,7 +23,7 @@
       "label": "cargo build (release)",
       "type": "process",
       "command": "cargo",
-      "args": ["build", "-p", "modbusx-rs", "--release"],
+      "args": ["build", "-p", "modbusxrs", "--release"],
       "problemMatcher": ["$rustc"],
       "group": "build",
       "presentation": { "reveal": "silent", "clear": true }

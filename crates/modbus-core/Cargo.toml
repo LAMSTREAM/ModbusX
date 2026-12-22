@@ -1,6 +1,6 @@
 [package]
 name = "modbus-core"
-description = "Modbus RTU/TCP client core for ModbusX-rs (no UI dependencies)"
+description = "Modbus RTU/TCP client core for ModbusXRS (no UI dependencies)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,6 +1,6 @@
 # Parity checklist (E1)
 
-This file compares ModbusX-rs (this branch; most rows run at `103f3cb`, and C2 and U9 again at `0939b5e`, which includes the popover fix `2df3c97`) with the Electron ModbusX 2.3.0
+This file compares ModbusXRS (this branch, called ModbusX-rs when these runs were made; most rows run at `103f3cb`, and C2 and U9 again at `0939b5e`, which includes the popover fix `2df3c97`) with the Electron ModbusX 2.3.0
 (`main@7939a1a`). Each row is one behaviour, and the result comes from running the Rust app.
 
 - **F-xx**: one row per Features section of the `main@7939a1a` README.
@@ -12,8 +12,8 @@ The B1–B4 and E2 rows (release pipeline, benchmarks) are covered elsewhere.
 
 ## How the runs were made
 
-- **Rust app**: built with `cargo build -p modbusx-rs --features driver` and driven by
-  gpui-kit 1.1.0's driver (`GPUI_KIT_DRIVER=stdin`, window 1280×800 unless stated).
+- **Rust app**: built with `cargo build -p modbusx-rs --features driver` (the package is now
+  `modbusxrs`) and driven by gpui-kit 1.1.0's driver (`GPUI_KIT_DRIVER=stdin`, window 1280×800 unless stated).
   - All parity runs used this **debug + driver** build. Timing figures (C2, the 200 ms floor in
     D-09, poll spacing in F-02) were not re-checked on a release build; E2 measures the release
     builds.
@@ -33,7 +33,7 @@ The B1–B4 and E2 rows (release pipeline, benchmarks) are covered elsewhere.
 
   Nothing was broadcast on COM5, and no mapped address was written.
 - **test**: a unit or integration test in this repo. `cargo test --workspace` passes:
-  41 (`modbus-core`) + 2 (`tcp_loopback`) + 78 (`modbusx-rs`).
+  41 (`modbus-core`) + 2 (`tcp_loopback`) + 78 (`modbusxrs`, then `modbusx-rs`).
 - **Electron reference**: the README at `main@7939a1a` and the renderer source at that commit
   (`src/renderer/src/...`, cited by file:line). The installed Electron app was not run.
 
@@ -130,7 +130,7 @@ and Phase 4 handoffs). None of them changes a pass row above.
 | D-11 Log rendering | gpui `list` with wrapping rows; TX/RX colours come from the theme. | mismatch (accepted): Phase 4. |
 | D-12 Settings fields | No number spinners. | mismatch (accepted): Phase 4. |
 | D-13 Grid scrollbar | Always shown when the content overflows. | mismatch (accepted): Phase 4. |
-| D-14 Titles | "ModbusX" in the app, "ModbusX-rs" as the OS window title. | mismatch (accepted): Phase 4. |
+| D-14 Titles | "ModbusXRS" in the app title bar and as the OS window title (Electron: "ModbusX"). At the time of these runs the app showed "ModbusX" and the OS title "ModbusX-rs". | mismatch (accepted): Phase 4; renamed to ModbusXRS after 0.1.0. |
 | D-15 `MODBUSX_CONFIG` | The environment variable overrides the config path. | mismatch (accepted): Phase 4, addition. |
 | D-16 Linux package | deb only (no AppImage) for now. | mismatch (accepted): plan 11d; cargo-packager 0.11.8 AppRun mode. |
 

@@ -1,4 +1,4 @@
-//! ModbusX-rs: a Modbus RTU/TCP debugger built with GPUI.
+//! ModbusXRS: a Modbus RTU/TCP debugger built with GPUI.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;

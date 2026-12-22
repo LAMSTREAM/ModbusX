@@ -44,8 +44,8 @@
     closed before sampling; "Stop" is confirmed the same way afterwards.
 
 .EXAMPLE
-  ./bench/measure.ps1 -Exe target/release/modbusx-rs.exe -Label rust -Version 0.1.0 `
-      -Installer dist/modbusx-rs_0.1.0_x64-setup.exe -SimScript ../main/scripts/modbus-sim.js
+  ./bench/measure.ps1 -Exe target/release/modbusxrs.exe -Label rust -Version 0.1.0 `
+      -Installer dist/modbusxrs_0.1.0_x64-setup.exe -SimScript ../main/scripts/modbus-sim.js
 #>
 param(
     [Parameter(Mandatory)][string]$Exe,
@@ -70,7 +70,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3
 
 $Exe = (Resolve-Path $Exe).Path
-if ($Kind -eq 'auto') { $Kind = if ((Split-Path $Exe -Leaf) -like 'modbusx-rs*') { 'rust' } else { 'electron' } }
+if ($Kind -eq 'auto') { $Kind = if ((Split-Path $Exe -Leaf) -like 'modbusx*rs*') { 'rust' } else { 'electron' } }
 # A cargo build has no install directory: count the exe alone (all a packaged install adds is its uninstaller).
 if (-not $InstallDir) { $InstallDir = if ($Kind -eq 'rust') { $Exe } else { Split-Path $Exe } }
 New-Item -ItemType Directory -Force $OutDir | Out-Null

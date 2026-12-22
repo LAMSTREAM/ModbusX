@@ -5,9 +5,9 @@
 //! the same one or the taskbar shows two groups.
 
 /// AppUserModelID / app_id. Keep identical to `[package.metadata.packager] identifier`.
-pub const APP_ID: &str = "com.LAMSTREAM.ModbusX.rs";
+pub const APP_ID: &str = "com.LAMSTREAM.ModbusXRS";
 /// Display name passed to gpui alongside the identifier.
-pub const APP_NAME: &str = "ModbusX-rs";
+pub const APP_NAME: &str = "ModbusXRS";
 
 /// Set the process-wide AUMID. Call before `gpui_kit::application()`.
 #[cfg(windows)]

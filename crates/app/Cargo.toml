@@ -1,6 +1,6 @@
 [package]
-name = "modbusx-rs"
-description = "ModbusX-rs: a Modbus RTU/TCP debugger built with GPUI"
+name = "modbusxrs"
+description = "ModbusXRS: a Modbus RTU/TCP debugger built with GPUI"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,7 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "modbusx-rs"
+name = "modbusxrs"
 path = "src/main.rs"
 
 [dependencies]
@@ -34,8 +34,8 @@ driver = ["gpui-kit/driver"]
 # `-f deb`); see .github/workflows/ci.yml. Every person-like field holds the role
 # value "ModbusX maintainers": CI fails on any email address in this file.
 [package.metadata.packager]
-product-name = "ModbusX-rs"
-identifier = "com.LAMSTREAM.ModbusX.rs"
+product-name = "ModbusXRS"
+identifier = "com.LAMSTREAM.ModbusXRS"
 publisher = "ModbusX maintainers"
 authors = ["ModbusX maintainers"]
 category = "DeveloperTool"
@@ -50,7 +50,7 @@ icons = [
   "../../assets/icons/512x512.png",
   "../../assets/icons/512x512@2x.png",
 ]
-binaries = [{ path = "modbusx-rs", main = true }]
+binaries = [{ path = "modbusxrs", main = true }]
 
 # The installer's own icon. Not in `icons`: the macOS icns step would try to
 # decode every listed file as an image.
@@ -58,4 +58,6 @@ binaries = [{ path = "modbusx-rs", main = true }]
 installer-icon = "../../assets/icons/icon.ico"
 
 [package.metadata.packager.deb]
+# Default would be the kebab-cased product name, "modbus-xrs".
+package-name = "modbusxrs"
 section = "devel"

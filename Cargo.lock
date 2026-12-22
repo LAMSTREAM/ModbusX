@@ -4463,7 +4463,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "modbusx-rs"
+name = "modbusxrs"
 version = "0.1.0"
 dependencies = [
  "chrono",

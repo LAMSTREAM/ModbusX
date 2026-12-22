@@ -16,7 +16,7 @@ use crate::ui::title_bar::AppTitleBar;
 use crate::ui::{GAP, card};
 
 /// Window and taskbar title.
-pub const TITLE: &str = "ModbusX-rs";
+pub const TITLE: &str = "ModbusXRS";
 
 pub struct ModbusX {
     store: Entity<Store>,

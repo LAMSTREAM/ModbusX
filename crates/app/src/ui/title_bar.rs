@@ -63,7 +63,7 @@ impl Render for AppTitleBar {
                     div()
                         .text_size(px(13.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("ModbusX"),
+                        .child(crate::app::TITLE),
                 )
                 .child(
                     Popover::new("settings-popover")

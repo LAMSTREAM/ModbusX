@@ -341,7 +341,7 @@ mod tests {
 
     fn dir(name: &str) -> PathBuf {
         let d = std::env::temp_dir()
-            .join(format!("modbusx-rs-store-test-{}", std::process::id()))
+            .join(format!("modbusxrs-store-test-{}", std::process::id()))
             .join(name);
         std::fs::create_dir_all(&d).unwrap();
         d
