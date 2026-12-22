@@ -1,11 +1,17 @@
 //! Platform identity: the Windows AppUserModelID and the Linux app_id.
 //!
-//! Both equal the packager `identifier` in Cargo.toml. On Windows the installed
-//! Start-menu shortcut carries that identifier, so the running process must use
-//! the same one or the taskbar shows two groups.
+//! The AUMID equals the packager `identifier` in Cargo.toml. On Windows the
+//! installed Start-menu shortcut carries that identifier, so the running process
+//! must use the same one or the taskbar shows two groups.
+//!
+//! The Linux app_id must instead match the deb's desktop file name, which
+//! cargo-packager derives from the main binary (`modbusxrs.desktop`, without a
+//! StartupWMClass), or Wayland shells show no icon and do not group the window.
 
-/// AppUserModelID / app_id. Keep identical to `[package.metadata.packager] identifier`.
+/// AppUserModelID. Keep identical to `[package.metadata.packager] identifier`.
 pub const APP_ID: &str = "com.LAMSTREAM.ModbusXRS";
+/// Wayland app_id / X11 WM_CLASS: the basename of the packaged `.desktop` file.
+pub const LINUX_APP_ID: &str = "modbusxrs";
 /// Display name passed to gpui alongside the identifier.
 pub const APP_NAME: &str = "ModbusXRS";
 
@@ -32,5 +38,25 @@ pub fn set_app_identity(cx: &gpui_kit::App) {
 
 /// `WindowOptions::app_id`: the Wayland app_id / X11 WM_CLASS on Linux.
 pub fn linux_app_id() -> Option<String> {
-    cfg!(target_os = "linux").then(|| APP_ID.to_string())
+    cfg!(target_os = "linux").then(|| LINUX_APP_ID.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MANIFEST: &str = include_str!("../Cargo.toml");
+
+    #[test]
+    fn app_id_matches_the_packager_identifier() {
+        let line = format!("identifier = \"{APP_ID}\"");
+        assert!(MANIFEST.lines().any(|l| l.trim() == line), "{line}");
+    }
+
+    #[test]
+    fn linux_app_id_matches_the_desktop_file() {
+        // cargo-packager names the desktop file after the main binary.
+        let line = format!("binaries = [{{ path = \"{LINUX_APP_ID}\", main = true }}]");
+        assert!(MANIFEST.lines().any(|l| l.trim() == line), "{line}");
+    }
 }

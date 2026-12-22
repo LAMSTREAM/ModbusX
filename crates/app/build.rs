@@ -11,8 +11,15 @@ use std::path::PathBuf;
 const PRODUCT_NAME: &str = "ModbusXRS";
 
 fn main() {
+    // CARGO_MANIFEST_DIR is absolute; the workspace root is two levels up.
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
-    let icon = manifest_dir.join("../../assets/icons/icon.ico");
+    let icon = manifest_dir
+        .ancestors()
+        .nth(2)
+        .unwrap()
+        .join("assets")
+        .join("icons")
+        .join("icon.ico");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed={}", icon.display());
 
@@ -21,10 +28,8 @@ fn main() {
         return;
     }
 
-    let icon = fs::canonicalize(&icon).expect("assets/icons/icon.ico is missing");
-    // rc string literals treat backslashes as escapes; forward slashes work.
-    let icon = icon.display().to_string().replace('\\', "/");
-    let icon = icon.trim_start_matches("//?/");
+    assert!(icon.is_file(), "{} is missing", icon.display());
+    let icon = rc_string(&icon.display().to_string());
 
     let version = env::var("CARGO_PKG_VERSION").unwrap();
     let part = |name: &str| env::var(name).unwrap().parse::<u16>().unwrap_or(0);
@@ -33,8 +38,13 @@ fn main() {
         part("CARGO_PKG_VERSION_MINOR"),
         part("CARGO_PKG_VERSION_PATCH"),
     );
-    let exe = format!("{}.exe", env::var("CARGO_PKG_NAME").unwrap());
-    let description = env::var("CARGO_PKG_DESCRIPTION").unwrap();
+    let version = rc_string(&version);
+    let exe = rc_string(&format!("{}.exe", env::var("CARGO_PKG_NAME").unwrap()));
+    let description = rc_string(&env::var("CARGO_PKG_DESCRIPTION").unwrap());
+    // The role value "ModbusX maintainers" (workspace `authors`), like every
+    // other person-like field.
+    let company = rc_string(&env::var("CARGO_PKG_AUTHORS").unwrap().replace(':', ", "));
+    let product = rc_string(PRODUCT_NAME);
 
     let rc = format!(
         r#"#pragma code_page(65001)
@@ -50,12 +60,12 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "CompanyName", "LAMSTREAM"
-      VALUE "FileDescription", "{PRODUCT_NAME}"
+      VALUE "CompanyName", "{company}"
+      VALUE "FileDescription", "{product}"
       VALUE "FileVersion", "{version}"
       VALUE "InternalName", "{exe}"
       VALUE "OriginalFilename", "{exe}"
-      VALUE "ProductName", "{PRODUCT_NAME}"
+      VALUE "ProductName", "{product}"
       VALUE "ProductVersion", "{version}"
       VALUE "Comments", "{description}"
     END
@@ -73,4 +83,9 @@ END
     embed_resource::compile(&out, embed_resource::NONE)
         .manifest_required()
         .unwrap();
+}
+
+/// Escapes text for use inside an rc string literal (`\` -> `\\`, `"` -> `""`).
+fn rc_string(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('"', "\"\"")
 }

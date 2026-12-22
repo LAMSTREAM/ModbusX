@@ -124,7 +124,8 @@ screenshot shows the form offline, before Connect.
   is moved aside rather than overwritten. Set `MODBUSX_CONFIG` to use another file.
 - No device at hand? The Electron repository's `node scripts/modbus-sim.js [port]` starts a
   local Modbus TCP slave on `127.0.0.1:5502` (unit 1 or 0; function codes 0x03, 0x04, 0x06 and
-  0x10); connect to it in TCP mode.
+  0x10); connect to it in TCP mode. The screenshots above used it with a port argument (5520
+  and 5521).
 
 ---
 
@@ -157,9 +158,14 @@ The packages are **unsigned**, so each OS warns on first launch:
 ModbusXRS and the Electron ModbusX install side by side: this app uses its own identifier
 (`com.LAMSTREAM.ModbusXRS`), product name (`ModbusXRS`) and settings directory.
 
-Version 0.1.0 was published as ModbusX-rs (`com.LAMSTREAM.ModbusX.rs`, `modbusx-rs.exe`).
-Later versions do not replace it and do not carry over its settings: uninstall ModbusX-rs
-separately (on Windows, from Installed apps).
+Version 0.1.0 was published as ModbusX-rs (`com.LAMSTREAM.ModbusX.rs`, `modbusx-rs`).
+Later versions do not replace it and do not carry over its settings. Remove it separately:
+
+- **Windows**: uninstall ModbusX-rs from Installed apps. Its settings are in
+  `%APPDATA%\LAMSTREAM\ModbusX-rs\config`.
+- **macOS**: delete `/Applications/ModbusX-rs.app`. Its settings are in
+  `~/Library/Application Support/com.LAMSTREAM.ModbusX-rs`.
+- **Linux**: `sudo apt remove modbus-x-rs`. Its settings are in `~/.config/modbusx-rs`.
 
 ---
 

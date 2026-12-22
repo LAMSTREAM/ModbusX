@@ -33,7 +33,7 @@ The B1–B4 and E2 rows (release pipeline, benchmarks) are covered elsewhere.
 
   Nothing was broadcast on COM5, and no mapped address was written.
 - **test**: a unit or integration test in this repo. `cargo test --workspace` passes:
-  41 (`modbus-core`) + 2 (`tcp_loopback`) + 78 (`modbusxrs`, then `modbusx-rs`).
+  41 (`modbus-core`) + 2 (`tcp_loopback`) + 78 (`modbusxrs`, called `modbusx-rs` at the time).
 - **Electron reference**: the README at `main@7939a1a` and the renderer source at that commit
   (`src/renderer/src/...`, cited by file:line). The installed Electron app was not run.
 
