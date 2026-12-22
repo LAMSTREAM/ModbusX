@@ -87,7 +87,7 @@ jobs:
           fi
           gh release create "$TAG" --verify-tag --draft --prerelease --latest=false \
             --title "ModbusX-rs $VERSION (pre-release)" \
-            --notes "Experimental GPUI rewrite of ModbusX, built from the rust-gpui branch. Packages are unsigned: see "Releases and install" in the README for first-launch steps on macOS and Windows. The Electron app on main remains the supported release."
+            --notes "Experimental GPUI rewrite of ModbusX, built from the rust-gpui branch. Packages are unsigned: see the Releases and install section of the README for first-launch steps on macOS and Windows. The Electron app on main remains the supported release."
 
   build:
     name: Build & Upload (${{ matrix.target }})
